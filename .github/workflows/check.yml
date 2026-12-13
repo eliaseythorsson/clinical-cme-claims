@@ -18,6 +18,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
+          enable-cache: false  # nothing to cache: the check has no dependencies
       - run: python --version
       - run: python check.py
       - run: python -m unittest discover -s tests -v
