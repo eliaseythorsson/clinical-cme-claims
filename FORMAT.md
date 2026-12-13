@@ -7,13 +7,16 @@ compares the two on every pull request. Change the module first, then this page 
 
 ## Where a claim lives
 
-One file per decision point: `claims/<DOMAIN>/<point>.jsonl`, for example
+One file per sub-topic: `claims/<DOMAIN>/<sub-topic>.jsonl`, for example
 `claims/RHEUM/RHEUM-01b.jsonl`. One claim a line, as a JSON object. Every claim in a file names
-the file's point. An id is used once in a file.
+the file's sub-topic in its point. An id is used once in a file.
 
-A decision point is a sub-topic id of clinical-cme's default blueprint (a topic's own id where it
-has no sub-topics). The known ids are in `decision_points.txt`, cut from the blueprint so that the
-check runs offline. When the blueprint gains a sub-topic, refresh it from a clinical-cme checkout:
+A claim's `point` is the sub-topic id of clinical-cme's default blueprint (a topic's own id where
+it has no sub-topics), such as `RHEUM-01b`, optionally followed by `#` and the number of one of
+the sub-topic's decision points (its `points` in the blueprint, counted from 1), such as
+`RHEUM-01b#2`. The sub-topics and how many decision points each has are in `decision_points.txt`
+(one a line: the id and the number), cut from the blueprint so that the check runs offline. When
+the blueprint's sub-topics or points change, refresh it from a clinical-cme checkout:
 
     python3 check.py --cut-points <clinical-cme>/plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json --commit <sha>
 
@@ -22,8 +25,8 @@ check runs offline. When the blueprint gains a sub-topic, refresh it from a clin
 | Field | What it holds |
 |---|---|
 | `id` | Letters, digits, `.`, `_` or `-`, at most 64; once in its file |
-| `point` | The decision point id, such as `RHEUM-01b` |
-| `statement` | One fact in our own words: plain text, at most 300 characters |
+| `point` | The sub-topic id, such as `RHEUM-01b`, or one of its numbered decision points, such as `RHEUM-01b#2` |
+| `statement` | One fact in our own words: plain text, at most 500 characters |
 | `kind` | `recommendation`, `dose`, `threshold`, `test_accuracy`, `trial_result`, `mechanism` or `epidemiology` |
 | `tier` | `1` guideline or product text; `2` trial or systematic review; `3` review, open textbook, society page |
 | `source` | `{"title", "body", "year"}`: the source's title, who published it, and its year (an integer, or `null` when the page gives none) |
@@ -63,6 +66,6 @@ only with that second source and a signature.
     python3 check.py                       every bank file under claims/
     python3 check.py --submission FILE...  a submission (claims of any points)
 
-It refuses a missing source or url, a statement over 300 characters, markup or a link, text that
-addresses a model, an unknown decision point, an anchor over 12 words, and in a submission a
+It refuses a missing source or url, a statement over 500 characters, markup or a link, text that
+addresses a model, an unknown sub-topic or a decision point number the sub-topic does not have, an anchor over 12 words, and in a submission a
 standing above `checked`. The workflow runs it, with its tests, on every pull request.

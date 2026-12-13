@@ -10,11 +10,13 @@
     python3 check.py --cut-points BLUEPRINT --commit SHA
                                           write decision_points.txt from a blueprint.json
 
-It refuses a claim without a source or a url; a statement over 300 characters; markup or a link
-in any of a claim's text; text that addresses a model; an unknown decision point (against
-decision_points.txt, the default blueprint's ids, so that the check runs offline); an anchor over
-12 words; in a submission, a standing above checked; in a bank file, a claim of another point than
-the file's, an id twice, a file elsewhere than claims/<DOMAIN>/<point>.jsonl. FORMAT.md says the
+It refuses a claim without a source or a url; a statement over 500 characters; markup or a link
+in any of a claim's text; text that addresses a model; an unknown decision point: a sub-topic
+the blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not have
+(against decision_points.txt, cut from the default blueprint, so that the check runs offline); an
+anchor over 12 words; in a submission, a standing above checked; in a bank file, a claim of
+another sub-topic than the file's, an id twice, a file elsewhere than
+claims/<DOMAIN>/<sub-topic>.jsonl. FORMAT.md says the
 same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
@@ -36,7 +38,10 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # ==== COPY from clinical-cme cme_engine/claims_format.py: begin ====
 # ---------------------------------------------------------------- a claim's fields
 #
-# A claim is one fact in our own words, read on a fetched page, for one decision point. Every
+# A claim is one fact in our own words, read on a fetched page, for one decision point. Its
+# `point` is the sub-topic's id (RHEUM-01b; a topic's own where it has no sub-topics), followed,
+# when the claim is for one of the sub-topic's numbered decision points (the blueprint's `points`,
+# from 1), by `#` and its number: RHEUM-01b#2. Every
 # field of CLAIM_FIELDS is required, except `anchor` for a claim from the library (issue #406: the
 # anchor would be the publisher's wording). CLAIM_OPTIONAL fields may be left out: `fact` is a
 # short label of the fact, the same on two claims that state it from different sources (the
@@ -76,7 +81,7 @@ CLAIM_TIERS = {
 CLAIM_STANDINGS = ("checked", "corroborated", "signed", "contested", "withdrawn", "lapsed")
 CLAIM_SUBMISSION_STANDINGS = ("checked",)  # a submission enters as checked at most
 CLAIM_ORIGINS = ("round", "library")
-CLAIM_STATEMENT_MAX = 300  # characters
+CLAIM_STATEMENT_MAX = 500  # characters (the owner raised it from 300 on 2026-12-13)
 CLAIM_ANCHOR_MAX_WORDS = 12
 CLAIM_FACT_MAX = 80  # characters
 CLAIM_TEXT_MAX = 300  # characters, for the locator and the source's title and body
@@ -95,12 +100,13 @@ CLAIM_LAPSES = {
 # ---------------------------------------------------------------- the entry check
 #
 # What every claim must keep, in a bank file and in a submission: a source and a url; a
-# statement of one fact, plain text, at most 300 characters; no markup and no link in any of its
-# text; nothing that reads as an instruction to a model; a known decision point; and, in a
+# statement of one fact, plain text, at most 500 characters; no markup and no link in any of its
+# text; nothing that reads as an instruction to a model; a known sub-topic and, when the point
+# names one, a decision point it has; and, in a
 # submission, no standing above checked. The claims repository's `check.py` runs the same check.
 
 CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-CLAIM_POINT_RE = re.compile(r"^[A-Z][A-Z0-9]*-[0-9]+[a-z]*$")
+CLAIM_POINT_RE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)(?:#([1-9][0-9]*))?$")
 CLAIM_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 CLAIM_URL_RE = re.compile(r"^https?://[^\s<>\"]+$")
 CLAIM_MARKUP_RE = re.compile(
@@ -136,8 +142,9 @@ def _claim_string(value):
 
 def claim_problems(claim, points=None, submission=False):
     """What is wrong with one claim, as a list of lines (empty when nothing is). `points`: the
-    known decision point ids (`bank_points`); None skips that check. `submission`: the claim is
-    submitted, so its standing may be checked at most."""
+    blueprint's sub-topics, {id: how many numbered decision points it has} (`bank_points`), or
+    only their ids (then a point's number is not checked); None skips that check. `submission`:
+    the claim is submitted, so its standing may be checked at most."""
     if not isinstance(claim, dict):
         return ["a claim is a JSON object"]
     out = []
@@ -156,10 +163,18 @@ def claim_problems(claim, points=None, submission=False):
         out.append("id: letters, digits, '.', '_' or '-', at most 64")
     if "point" in claim:
         point = claim["point"]
-        if not (isinstance(point, str) and CLAIM_POINT_RE.match(point)):
-            out.append("point: a decision point id such as RHEUM-01b")
-        elif points is not None and point not in points:
-            out.append("point %s is not a decision point of the blueprint" % point)
+        match = CLAIM_POINT_RE.match(point) if isinstance(point, str) else None
+        if not match:
+            out.append("point: a sub-topic id such as RHEUM-01b, or one of its points, RHEUM-01b#2")
+        elif points is not None:
+            subtopic, number = match.group(1), match.group(2)
+            if subtopic not in points:
+                out.append("point %s is not a sub-topic of the blueprint" % subtopic)
+            elif number and isinstance(points, dict) and int(number) > points[subtopic]:
+                out.append(
+                    "point %s is not a decision point of the blueprint: %s has %d"
+                    % (point, subtopic, points[subtopic])
+                )
 
     statement = claim.get("statement")
     if "statement" in claim:
@@ -250,27 +265,37 @@ def claim_problems(claim, points=None, submission=False):
 
 # ---------------------------------------------------------------- the bank's files
 #
-# The bank holds one file per decision point: claims/<DOMAIN>/<point>.jsonl, one claim a line,
-# each naming the file's point. A submission is a file of claims of any points.
+# The bank holds one file per sub-topic: claims/<DOMAIN>/<sub-topic>.jsonl, one claim a line,
+# each naming the file's sub-topic in its point. A submission is a file of claims of any points.
 
 BANK_FOLDER = "claims"
 
 
+def claim_subtopic(point):
+    """The sub-topic of a claim's point: RHEUM-01b of RHEUM-01b#2."""
+    return point.split("#", 1)[0]
+
+
 def bank_path(point):
-    """The bank file of a decision point, relative to the repository: claims/RHEUM/RHEUM-01b.jsonl."""
-    return "%s/%s/%s.jsonl" % (BANK_FOLDER, point.split("-", 1)[0], point)
+    """The bank file of a point's sub-topic, relative to the repository:
+    claims/RHEUM/RHEUM-01b.jsonl for RHEUM-01b or RHEUM-01b#2."""
+    subtopic = claim_subtopic(point)
+    return "%s/%s/%s.jsonl" % (BANK_FOLDER, subtopic.split("-", 1)[0], subtopic)
 
 
 def bank_points(blueprint):
-    """The decision point ids of a blueprint (its JSON as a dict): each sub-topic's id, or the
-    topic's own where a topic has no sub-topics."""
-    out = set()
+    """The sub-topics of a blueprint (its JSON as a dict), each with how many numbered decision
+    points it has (its `points`, 0 when it has none): {id: n}. A topic without sub-topics counts
+    as its own."""
+    out = {}
     for domain in blueprint.values():
         if not isinstance(domain, dict):
             continue
         subtopics = domain.get("subtopics") or {}
         for topic in domain.get("topics") or {}:
-            out.update(subtopics.get(topic) or {topic: None})
+            for sid, sub in (subtopics.get(topic) or {topic: None}).items():
+                listed = sub.get("points") if isinstance(sub, dict) else None
+                out[sid] = len(listed) if isinstance(listed, list) else 0
     return out
 
 
@@ -282,7 +307,7 @@ def claim_line(claim):
 
 def read_bank_file(text, points=None, point=None, submission=False):
     """(claims, problems) of a bank file's or a submission's text. `point`: the file's own
-    decision point, which every claim must name; `points` and `submission` as in
+    sub-topic, which every claim's point must name; `points` and `submission` as in
     `claim_problems`. Each problem is a line "line N: …"; a claim with any problem is left out."""
     claims, problems, seen = [], [], set()
     for n, line in enumerate(text.splitlines(), 1):
@@ -295,8 +320,9 @@ def read_bank_file(text, points=None, point=None, submission=False):
             continue
         found = claim_problems(claim, points=points, submission=submission)
         if isinstance(claim, dict):
-            if point is not None and claim.get("point") != point:
-                found.append("point %s in the file of %s" % (claim.get("point"), point))
+            mine = claim.get("point")
+            if point is not None and not (isinstance(mine, str) and claim_subtopic(mine) == point):
+                found.append("point %s in the file of %s" % (mine, point))
             cid = claim.get("id")
             if isinstance(cid, str):
                 if cid in seen:
@@ -312,34 +338,43 @@ def read_bank_file(text, points=None, point=None, submission=False):
 
 
 def load_points(path=POINTS_FILE):
-    """The known decision point ids, one a line in decision_points.txt ("#" starts a comment)."""
+    """The blueprint's sub-topics with how many numbered decision points each has, {id: n}, from
+    decision_points.txt: one sub-topic a line, its id and its number of points ("#" at the start
+    of a line starts a comment)."""
+    out = {}
     with open(path, encoding="utf-8") as fh:
-        return {line.strip() for line in fh if line.strip() and not line.lstrip().startswith("#")}
+        for line in fh:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            sid, n = line.split()
+            out[sid] = int(n)
+    return out
 
 
 def cut_points(blueprint_path, commit, out=POINTS_FILE):
     """Write decision_points.txt from a clinical-cme checkout's default blueprint."""
     with open(blueprint_path, encoding="utf-8") as fh:
-        points = sorted(bank_points(json.load(fh)))
+        points = bank_points(json.load(fh))
     with open(out, "w", encoding="utf-8") as fh:
         fh.write(
-            "# The decision point ids of clinical-cme's default blueprint, one a line: the\n"
-            "# sub-topic ids (a topic's own id where it has none). Cut from\n"
+            "# The sub-topics of clinical-cme's default blueprint, one a line: its id (a topic's\n"
+            "# own where it has none) and how many numbered decision points it has, so that a\n"
+            "# claim's point RHEUM-01b#2 can be checked. Cut from\n"
             "# eliaseythorsson/clinical-cme at %s, %s, by\n"
             "#   python3 check.py --cut-points <clinical-cme>/%s --commit <sha>\n"
-            "# Refresh it the same way when the blueprint gains a sub-topic.\n"
+            "# Refresh it the same way when the blueprint's sub-topics or points change.\n"
             % (commit, BLUEPRINT_PATH, BLUEPRINT_PATH)
         )
-        fh.write("\n".join(points) + "\n")
+        fh.write("".join("%s %d\n" % (sid, points[sid]) for sid in sorted(points)))
     return points
 
 
 def bank_file_point(path, root):
-    """(point, problem): the decision point a bank file is for, by its place under claims/."""
+    """(point, problem): the sub-topic a bank file is for, by its place under claims/."""
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
     parts = rel.split("/")
     if len(parts) != 3 or parts[0] != BANK_FOLDER or not parts[2].endswith(".jsonl"):
-        return None, "a bank file is claims/<DOMAIN>/<point>.jsonl"
+        return None, "a bank file is claims/<DOMAIN>/<sub-topic>.jsonl"
     point = parts[2][: -len(".jsonl")]
     if bank_path(point) != rel:
         return point, "the file of %s belongs at %s" % (point, bank_path(point))
@@ -377,7 +412,7 @@ def check(paths, submission=False, points=None, root=HERE):
                 problems.append("%s: %s" % (path, why))
                 continue
             if point not in points:
-                problems.append("%s: %s is not a decision point of the blueprint" % (path, point))
+                problems.append("%s: %s is not a sub-topic of the blueprint" % (path, point))
                 continue
         try:
             with open(path, encoding="utf-8") as fh:
@@ -402,7 +437,10 @@ def main(argv=None):
         if not args.commit:
             parser.error("--cut-points needs --commit, the clinical-cme commit it is cut from")
         points = cut_points(args.cut_points, args.commit)
-        print("decision_points.txt: %d decision points" % len(points))
+        print(
+            "decision_points.txt: %d sub-topics, %d decision points"
+            % (len(points), sum(points.values()))
+        )
         return 0
     if args.submission and not args.paths:
         parser.error("--submission needs the submitted files")
