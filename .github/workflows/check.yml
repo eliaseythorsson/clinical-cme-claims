@@ -1,0 +1,39 @@
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  # every bank file by check.py, and check.py's own tests, on the oldest Python it promises and a
+  # new one (uv, not setup-python: the runner image has no Python 3.8 for setup-python)
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.8"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+      - run: python --version
+      - run: python check.py
+      - run: python -m unittest discover -s tests -v
+  # check.py's rules against their source of truth, the engine module in clinical-cme, and
+  # decision_points.txt against clinical-cme's default blueprint (tests/test_parity.py)
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: eliaseythorsson/clinical-cme
+          path: clinical-cme
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest tests.test_parity -v
+        env:
+          CLINICAL_CME: clinical-cme
