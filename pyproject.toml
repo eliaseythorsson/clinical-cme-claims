@@ -1,0 +1,13 @@
+# Developer tooling only: the check stays standard library. ruff settings as in clinical-cme, so
+# that check.py's copy of the engine's rules is formatted alike (tests/test_parity.py).
+
+[tool.ruff]
+target-version = "py38"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]
+ignore = ["UP031", "SIM114"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 120
