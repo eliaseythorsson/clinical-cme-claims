@@ -138,9 +138,6 @@ class Queue(unittest.TestCase):
         with open(out, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["claims"][0]["id"], "a")
 
-    @unittest.skipUnless(
-        "history" in signing_queue.check.CLAIM_OPTIONAL, "check.py has no history yet (#23)"
-    )
     def test_history_and_public_comments_come_with_the_claim(self):
         hist = [{"at": "2026-12-14T09:00:00Z", "url": "https://example.org/old"}]
         notes = [{"at": "2026-12-14T09:05:00Z", "note": "Table 4 of the full text."}]
