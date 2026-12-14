@@ -15,6 +15,11 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   points, cut from clinical-cme's default blueprint
 - `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
+- `tools/audit.py`: the weekly audit (clinical-cme#457): `sample` draws 50 claims for a reader to
+  check against their source, stratified by kind, leaving out those read in the last 8 weeks;
+  `lapse` lapses the recommendation and threshold claims of a guideline with a new edition, from a
+  successors file the session writes from the central guideline checks' `superseded_by` records and
+  the newer editions the owner confirms (FORMAT.md, "The weekly audit")
 - `tools/build_queue.py`: the signing page's queue, the claims waiting for a physician, most used
   first (clinical-cme#427); `python3 tools/build_queue.py --out queue.json`
 - `tools/comment_review_prompt.md`: the owner's private review of his comments on the signing
