@@ -15,6 +15,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   points, cut from clinical-cme's default blueprint
 - `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
+- `tools/queue.py`: the signing page's queue, the claims waiting for a physician, most used
+  first (clinical-cme#427); `python3 tools/queue.py --out queue.json`
 - `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`
 
 No session writes the bank: sessions submit, and a job checks each submission and files it.

@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: MIT
+"""tools/queue.py (clinical-cme#427): the claims waiting for a physician, most used first, with
+every reading and nothing about a learner. Run: python3 -m unittest discover -s tests"""
+
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# loaded by path under another name: `queue` is also a module of the standard library
+SPEC = importlib.util.spec_from_file_location(
+    "signing_queue", os.path.join(os.path.dirname(HERE), "tools", "queue.py")
+)
+signing_queue = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(signing_queue)
+
+ROUND_A = "a" * 16
+ROUND_B = "b" * 16
+
+
+def claim(cid, **fields):
+    out = {
+        "id": cid,
+        "point": "RHEUM-01b",
+        "statement": "Colchicine is cleared in part by CYP3A4.",
+        "kind": "mechanism",
+        "tier": 1,
+        "source": {"title": "A product text", "body": "A regulator", "year": 2025},
+        "url": "https://example.org/label",
+        "locator": "Section 4.5",
+        "anchor": "metabolised by CYP3A4",
+        "standing": "checked",
+        "origin": "round",
+        "checked": "2026-12-13",
+    }
+    out.update(fields)
+    return out
+
+
+def reading(cid, rnd, verdict, says=None, date="2026-12-14"):
+    out = {"claim": cid, "point": "RHEUM-01b", "round": rnd, "date": date, "verdict": verdict}
+    if says:
+        out["says"] = says
+    return out
+
+
+class Queue(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def bank(self, claims, readings=()):
+        for folder, rows in (("claims", claims), ("readings", readings)):
+            if not rows:
+                continue
+            os.makedirs(os.path.join(self.root, folder, "RHEUM"))
+            with open(os.path.join(self.root, folder, "RHEUM", "RHEUM-01b.jsonl"), "w") as fh:
+                fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_what_waits_and_what_does_not(self):
+        self.bank(
+            [
+                claim("dose", kind="dose", statement="Colchicine 0.5 mg twice daily."),
+                claim("thr", kind="threshold"),
+                claim("t3", tier=3),
+                claim("plain"),
+                claim("signed", kind="dose", standing="signed", signed="2026-12-10"),
+                claim("gone", kind="dose", standing="withdrawn"),
+                claim("old", kind="threshold", standing="lapsed"),
+                claim("cont", standing="contested"),
+                claim("dem", standing="contested", signed="2026-12-01"),
+            ]
+        )
+        q = signing_queue.build(self.root, now="2026-12-14T00:00:00Z")
+        why = {e["id"]: e["why"] for e in q["claims"]}
+        self.assertEqual(
+            why,
+            {
+                "dose": ["unsigned dose"],
+                "thr": ["unsigned threshold"],
+                "t3": ["tier 3"],
+                "cont": ["contested"],
+                "dem": ["demoted from signed"],
+            },
+        )
+        self.assertEqual(q["count"], 5)
+        self.assertEqual(q["ranked_by"], "readings")
+        dem = next(e for e in q["claims"] if e["id"] == "dem")
+        self.assertTrue(dem["demoted"])
+        self.assertEqual(dem["domain"], "RHEUM")
+
+    def test_most_read_first_and_every_reading_without_its_round(self):
+        self.bank(
+            [claim("a", kind="dose"), claim("b", kind="dose"), claim("c", standing="contested")],
+            [
+                reading("b", ROUND_A, "agree", date="2026-12-12"),
+                reading("b", ROUND_B, "disagree", "The label says 1 mg.", date="2026-12-13"),
+                reading("c", ROUND_A, "disagree", "Another reading."),
+            ],
+        )
+        q = signing_queue.build(self.root)
+        self.assertEqual([e["id"] for e in q["claims"]], ["b", "c", "a"])
+        b = q["claims"][0]
+        self.assertEqual(b["used"], 2)
+        self.assertEqual(
+            b["readings"],
+            [
+                {"verdict": "agree", "date": "2026-12-12"},
+                {"verdict": "disagree", "date": "2026-12-13", "says": "The label says 1 mg."},
+            ],
+        )
+        self.assertNotIn(ROUND_A, json.dumps(q))
+        self.assertNotIn("comments", b)
+        self.assertNotIn("round", json.dumps(q["claims"]))
+
+    def test_a_usage_file_ranks_by_rounds_citing(self):
+        self.bank(
+            [claim("a", kind="dose"), claim("b", kind="dose")], [reading("a", ROUND_A, "agree")]
+        )
+        q = signing_queue.build(self.root, usage={"b": 5}, merged_through="2026-12-14T02:00:00Z")
+        self.assertEqual(q["ranked_by"], "rounds citing")
+        self.assertEqual([e["id"] for e in q["claims"]], ["b", "a"])
+        self.assertEqual(q["merged_through"], "2026-12-14T02:00:00Z")
+
+    def test_main_writes_the_file(self):
+        self.bank([claim("a", kind="dose")])
+        out = os.path.join(self.root, "queue.json")
+        with open(os.devnull, "w") as null:
+            stdout, sys.stdout = sys.stdout, null
+            try:
+                self.assertEqual(signing_queue.main(["--root", self.root, "--out", out]), 0)
+            finally:
+                sys.stdout = stdout
+        with open(out, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["claims"][0]["id"], "a")
+
+    def test_history_and_public_comments_come_with_the_claim(self):
+        hist = [{"at": "2026-12-14T09:00:00Z", "url": "https://example.org/old"}]
+        notes = [{"at": "2026-12-14T09:05:00Z", "note": "Table 4 of the full text."}]
+        self.bank([claim("a", kind="dose", history=hist, comments=notes)])
+        e = signing_queue.build(self.root)["claims"][0]
+        self.assertEqual((e["history"], e["comments"]), (hist, notes))
+
+
+if __name__ == "__main__":
+    unittest.main()
