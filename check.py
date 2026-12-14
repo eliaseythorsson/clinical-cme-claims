@@ -29,13 +29,15 @@ readings in a day, is refused whole. FORMAT.md says the same in words. Exit 0 wh
 wrong, 1 when anything is, 2 on a usage error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
-fields" up to "standing" (the format, the entry check, the bank's files, readings, a submission)
-of the engine module that is their source of truth:
+fields" up to "what a round may do" (the format, the entry check, the bank's files, readings, a
+submission, and the standing transitions `claims_reduce`, which the tools in tools/ use) of the
+engine module that is their source of truth:
 plugins/clinical-cme/skills/clinical-cme/scripts/cme_engine/claims_format.py in
 eliaseythorsson/clinical-cme. Change them there first, then paste them here;
 tests/test_parity.py compares the two (the workflow checks out clinical-cme for it)."""
 
 import argparse
+import copy
 import ipaddress
 import json
 import os
@@ -62,8 +64,12 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # that wrote it, as an anonymous hash of the learner's store and round id (never a name), so that
 # a reading from that round does not count; `signed` the date of its latest signature, which the
 # weekly demote rule counts readings from (ADR 0033), kept on a signed claim and on one demoted
-# from signed to contested. No other field is allowed, so nothing about a learner reaches a bank
-# file.
+# from signed to contested; `history` the claim's earlier versions, each a physician's edit on the
+# signing page replaced ({at: when it was replaced, and the fields of CLAIM_EDITABLE it had}, oldest
+# first; issue #426, owner's decision of 2026-12-14: an edit keeps the claim's id); `comments` the
+# physicians' notes on it ({at, note}, oldest first), shown on the signing page and never in a
+# round. History and comments are the bank's: never in a submission. No other field is allowed,
+# so nothing about a learner reaches a bank file.
 
 CLAIM_FIELDS = (
     "id",
@@ -79,7 +85,9 @@ CLAIM_FIELDS = (
     "origin",
     "checked",
 )
-CLAIM_OPTIONAL = ("fact", "fulltext_url", "round", "signed")
+CLAIM_OPTIONAL = ("fact", "fulltext_url", "round", "signed", "history", "comments")
+CLAIM_EDITABLE = ("statement", "source", "locator", "url", "fulltext_url")  # a physician may edit
+CLAIM_COMMENT_FIELDS = ("at", "note")
 CLAIM_SOURCE_FIELDS = ("title", "body", "year")  # year: an integer, or null when the page has none
 CLAIM_KINDS = (
     "recommendation",
@@ -127,6 +135,9 @@ CLAIM_LAPSES = {
 CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 CLAIM_POINT_RE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)(?:#([1-9][0-9]*))?$")
 CLAIM_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+CLAIM_AT_RE = re.compile(  # a date, or an ISO time
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?$"
+)
 CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"]+$")
 CLAIM_ROUND_RE = re.compile(r"^[0-9a-f]{16,64}$")  # an anonymous hash, never a name
 CLAIM_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -332,6 +343,51 @@ def claim_problems(claim, points=None, submission=False):
             out.append("signed: a submission is not signed; a physician signs in the bank")
         elif claim.get("standing") not in CLAIM_SIGNED_STANDINGS:
             out.append("signed: only on a signed claim, or one demoted from signed to contested")
+    out.extend(_claim_history_problems(claim, submission))
+    return out
+
+
+def _claim_history_problems(claim, submission):
+    """What is wrong with a claim's `history` and `comments` (the bank's own fields)."""
+    out = []
+    for name, allowed in (
+        ("history", ("at",) + CLAIM_EDITABLE),
+        ("comments", CLAIM_COMMENT_FIELDS),
+    ):
+        if name not in claim:
+            continue
+        entries = claim[name]
+        if submission:
+            out.append("%s: the bank's own; never in a submission" % name)
+            continue
+        if not isinstance(entries, list):
+            out.append("%s: a list" % name)
+            continue
+        for n, entry in enumerate(entries, 1):
+            where = "%s %d" % (name, n)
+            if not isinstance(entry, dict):
+                out.append("%s: an object" % where)
+                continue
+            extra = sorted(set(entry) - set(allowed))
+            if extra:
+                out.append("%s: fields not in the format: %s" % (where, ", ".join(extra)))
+            if not (isinstance(entry.get("at"), str) and CLAIM_AT_RE.match(entry["at"])):
+                out.append("%s: at, the date or ISO time" % where)
+            if name == "comments":
+                note = entry.get("note")
+                if not _claim_string(note):
+                    out.append("%s: note, as text" % where)
+                else:
+                    if len(note) > CLAIM_STATEMENT_MAX:
+                        out.append("%s: note over %d characters" % (where, CLAIM_STATEMENT_MAX))
+                    out.extend(_claim_text_problems(where + " note", note))
+                continue
+            fields = {k: entry[k] for k in CLAIM_EDITABLE if k in entry}
+            out.extend(
+                "%s: %s" % (where, p)
+                for p in claim_problems(fields)
+                if not p.startswith("missing: ")
+            )
     return out
 
 
@@ -554,6 +610,408 @@ def bank_submission_problems(size, count, today=0):
             % (today + count, today, BANK_DAY_MAX)
         )
     return out
+
+
+# ---------------------------------------------------------------- standing
+#
+# The bank as the job that files submissions holds it: {"claims": [record…], "log": [{"kind":
+# "done" or "refused", "text"}…] newest first, "changed": [ids the last action changed], "n":
+# submissions so far}. A record is a claim with the private fields CLAIM_PRIVATE: the round that
+# wrote it (`by`), the rounds whose readings agree (`corroborated_by`), every reading counted
+# ({"who", "verdict", "says" when it disagrees, "date" when given}, in order), an open dispute,
+# whether a signed claim is marked for a second look, how many readings came before its latest
+# signature (`signed_at`) and whether it was demoted from signed. They never go into a bank file
+# (`claim_line` drops them).
+#
+# The rules of ADR 0033: a reading counts when its round is not the one that wrote the claim, and
+# once a round; one agreeing reading makes a checked claim corroborated; a reading that disagrees
+# makes it contested at once, both readings kept (a signed claim stays signed, marked for a second
+# look, until the weekly demote rule takes it); readings of a contested claim are counted and
+# shown to the physician who settles it, never settle it; any physician of `clinicians` signs any
+# claim, the one whose session wrote it included; the weekly demote action makes a signed claim
+# contested (demoted) when at least CLAIM_DEMOTE_READERS rounds since its signature read it
+# differently and the disagreeing readings outnumber the agreeing ones.
+#
+# The actions, each a dict with "type" (and "who": the round acting, or the physician signing):
+# submit (claim), read (reading: a reading record, as in a readings file), corroborate (id;
+# "date" optional), contradict (id, says; "date" optional), review (id, agree; "date" optional),
+# dispute (id), new_edition (source: the source's title), demote (the weekly job; "date"
+# optional), edit (id, fields: the new values of CLAIM_EDITABLE fields, a null fulltext_url
+# removing it; at: when; sign: true signs the edited claim at once, `signed` the date of `at`) and
+# comment (id, note, at), both a physician's of `clinicians` (issue #426). An edit keeps the
+# claim's id and puts its earlier version on its `history`; the edited claim must pass the entry
+# check; not signed, it reads as checked (withdrawn stays withdrawn), its earlier agreeing
+# readings no longer corroborate it, and it loses `signed`. `claims_reduce` never raises on a
+# refused action: the bank is returned unchanged but for the log.
+
+CLAIM_PRIVATE = (
+    "by",
+    "corroborated_by",
+    "readings",
+    "dispute",
+    "reread",
+    "signed_at",
+    "demoted",
+)
+CLAIMS_LIVE = ("corroborated", "signed")  # read again by a later round at least
+CLAIM_DEMOTE_READERS = 3  # later rounds that read a signed claim differently, at least
+
+
+def claim_record(claim, by=None):
+    """A claim as the bank holds it: its fields, then the private ones, fresh. `by`: the round
+    that wrote it (its `round` when not given)."""
+    record = {"standing": "checked", **copy.deepcopy(claim)}
+    record.update(
+        by=by if by is not None else claim.get("round"),
+        corroborated_by=[],
+        readings=[],
+        dispute=None,
+        reread=False,
+        signed_at=0,
+        demoted=record["standing"] == "contested" and "signed" in record,
+    )
+    return record
+
+
+def new_bank(records=()):
+    return {"claims": [copy.deepcopy(r) for r in records], "log": [], "changed": [], "n": 0}
+
+
+def bank_from_files(claims, readings=()):
+    """The bank of claims as read from bank files, with the readings of readings files counted on
+    them (in date order; a reading of no claim here, from the round that wrote its claim or a
+    second from one round is left out). Standings stay as the files hold them: the nightly merge
+    has applied the readings already. `signed_at` counts the readings dated on or before the
+    claim's `signed` date."""
+    records = [claim_record(c) for c in claims]
+    index = {(claim_subtopic(str(r.get("point"))), r["id"]): r for r in records}
+    for reading in sorted(readings, key=lambda x: str(x.get("date"))):
+        r = index.get((claim_subtopic(str(reading.get("point"))), reading.get("claim")))
+        who = reading.get("round")
+        if r is None or (r["by"] is not None and who == r["by"]):
+            continue
+        if any(x["who"] == who for x in r["readings"]):
+            continue
+        r["readings"].append(_claim_reading_entry(who, reading))
+        if reading.get("verdict") == "agree":
+            r["corroborated_by"].append(who)
+        if r.get("signed") and str(reading.get("date")) <= r["signed"]:
+            r["signed_at"] = len(r["readings"])
+    return new_bank(records)
+
+
+def _claim_reading_entry(who, reading):
+    entry = {"who": who, "verdict": reading.get("verdict")}
+    if reading.get("verdict") == "disagree":
+        entry["says"] = reading.get("says")
+    if reading.get("date"):
+        entry["date"] = reading["date"]
+    return entry
+
+
+def _bank_find(bank, cid):
+    return next((c for c in bank["claims"] if c["id"] == cid), None)
+
+
+def _bank_done(bank, changed, text):
+    return {**bank, "changed": changed, "log": [{"kind": "done", "text": text}] + bank["log"]}
+
+
+def _bank_refuse(bank, text):
+    log = [{"kind": "refused", "text": "Refused: " + text}] + bank["log"]
+    return {**bank, "changed": [], "log": log}
+
+
+def _bank_put(bank, cid, **patch):
+    claims = [{**c, **patch} if c["id"] == cid else c for c in bank["claims"]]
+    return {**bank, "claims": claims}
+
+
+def _claim_title(claim):
+    source = claim.get("source")
+    title = source.get("title") if isinstance(source, dict) else source
+    return " ".join(str(title or "").casefold().split())
+
+
+def _claim_same_source(a, b):
+    return _claim_title(a) == _claim_title(b) or (a.get("url") and a.get("url") == b.get("url"))
+
+
+def _claim_twins(bank, claim):
+    """The other claims of the same sub-topic, corroborated or signed, stating the same fact from
+    another source."""
+    fact = " ".join(str(claim.get("fact") or "").casefold().split())
+    if not fact:
+        return []
+    return [
+        x
+        for x in bank["claims"]
+        if x["id"] != claim["id"]
+        and claim_subtopic(str(x.get("point"))) == claim_subtopic(str(claim.get("point")))
+        and " ".join(str(x.get("fact") or "").casefold().split()) == fact
+        and not _claim_same_source(x, claim)
+        and x["standing"] in CLAIMS_LIVE
+    ]
+
+
+def _claim_read_refusal(c, who):
+    """Why a round's reading of claim `c` does not count, or None."""
+    if c.get("by") is not None and c["by"] == who:
+        return "the round that wrote a claim cannot corroborate it or read it differently."
+    if any(x["who"] == who for x in c["readings"]):
+        return "round %s has read %s already; a round's reading counts once." % (who, c["id"])
+    if c["standing"] in ("withdrawn", "lapsed"):
+        return "%s is %s; it needs a new claim from the current source." % (c["id"], c["standing"])
+    return None
+
+
+def _claims_read(bank, c, who, verdict, says=None, date=None):
+    why = _claim_read_refusal(c, who)
+    if why:
+        return _bank_refuse(bank, why)
+    reading = {"verdict": verdict, "says": says}
+    if date:
+        reading["date"] = date
+    readings = c["readings"] + [_claim_reading_entry(who, reading)]
+    if verdict == "agree":
+        agreed = c["corroborated_by"] + [who]
+        text = "%s fetched the source afresh and agrees with %s" % (who, c["id"])
+        if c["standing"] == "contested":
+            bank = _bank_put(bank, c["id"], readings=readings, corroborated_by=agreed)
+            return _bank_done(
+                bank,
+                [c["id"]],
+                text + ". It stays contested: the reading is counted and shown to the physician "
+                "who settles it.",
+            )
+        standing = "corroborated" if c["standing"] == "checked" else c["standing"]
+        bank = _bank_put(
+            bank, c["id"], readings=readings, corroborated_by=agreed, standing=standing
+        )
+        return _bank_done(
+            bank,
+            [c["id"]],
+            text + (": now corroborated." if standing != c["standing"] else " (%d)." % len(agreed)),
+        )
+    if c["standing"] == "signed":
+        bank = _bank_put(bank, c["id"], readings=readings, reread=True)
+        return _bank_done(
+            bank,
+            [c["id"]],
+            "%s read the source differently from %s. A physician has signed it, so it stays "
+            "in use, marked for a second look, until the weekly demote rule takes it."
+            % (who, c["id"]),
+        )
+    bank = _bank_put(bank, c["id"], readings=readings, standing="contested")
+    return _bank_done(
+        bank,
+        [c["id"]],
+        "%s read the source differently from %s: contested. Nothing was overwritten; both "
+        "readings are kept." % (who, c["id"]),
+    )
+
+
+def claim_demote_due(record):
+    """Whether the weekly demote rule takes a signed claim: at least CLAIM_DEMOTE_READERS rounds
+    read it differently since its latest signature, and the disagreeing readings since then
+    outnumber the agreeing ones."""
+    if record.get("standing") != "signed":
+        return False
+    since = record.get("readings", [])[record.get("signed_at") or 0 :]
+    disagree = len({x["who"] for x in since if x.get("verdict") == "disagree"})
+    agree = len({x["who"] for x in since if x.get("verdict") == "agree"})
+    return disagree >= CLAIM_DEMOTE_READERS and disagree > agree
+
+
+def _claims_edit(bank, c, who, action, clinicians, points):
+    """A physician's edit of claim `c` (claims_reduce's `edit`)."""
+    if who not in clinicians:
+        return _bank_refuse(bank, "only a reviewing physician edits a claim.")
+    if c["standing"] == "lapsed":
+        return _bank_refuse(
+            bank, "%s has lapsed with its source; write a claim from the new edition." % c["id"]
+        )
+    fields = action.get("fields")
+    at = action.get("at")
+    if not isinstance(fields, dict) or not fields or set(fields) - set(CLAIM_EDITABLE):
+        return _bank_refuse(bank, "an edit changes only %s." % ", ".join(CLAIM_EDITABLE))
+    if not (isinstance(at, str) and CLAIM_AT_RE.match(at)):
+        return _bank_refuse(bank, "an edit is dated: at, the date or ISO time.")
+    edited = {k: v for k, v in c.items() if k in CLAIM_FIELDS + CLAIM_OPTIONAL}
+    for k, v in fields.items():
+        if v is None and k == "fulltext_url":
+            edited.pop(k, None)
+        else:
+            edited[k] = copy.deepcopy(v)
+    sign = action.get("sign") is True
+    edited.pop("signed", None)
+    edited["standing"] = "signed" if sign else c["standing"]
+    if sign:
+        edited["signed"] = at[:10]
+    elif c["standing"] != "withdrawn":
+        edited["standing"] = "checked"
+    why = claim_problems(edited, points=points)
+    if why:
+        return _bank_refuse(bank, "; ".join(why) + ". The claim is as it was.")
+    before = {"at": at}
+    before.update({k: copy.deepcopy(c[k]) for k in CLAIM_EDITABLE if k in c})
+    record = {k: v for k, v in c.items() if k not in CLAIM_FIELDS + CLAIM_OPTIONAL}
+    record.update(edited)
+    record.update(
+        history=list(c.get("history") or []) + [before],
+        corroborated_by=[],
+        reread=False,
+        dispute=None if sign else c.get("dispute"),
+        demoted=False,
+        signed_at=len(c["readings"]),
+    )
+    claims = [record if x["id"] == c["id"] else x for x in bank["claims"]]
+    bank = {**bank, "claims": claims}
+    return _bank_done(
+        bank,
+        [c["id"]],
+        "%s edited %s (%s)%s."
+        % (
+            who,
+            c["id"],
+            ", ".join(sorted(fields)),
+            " and signed it" if sign else "; it reads as %s until signed" % edited["standing"],
+        ),
+    )
+
+
+def claims_reduce(bank, action, clinicians=(), points=None):
+    """The bank after one action (a new dict; `bank` is not changed). `clinicians`: the
+    physicians who may sign; `points` as in `claim_problems`, for a submission."""
+    who = action.get("who")
+    kind = action.get("type")
+    if kind == "read":
+        reading = action.get("reading") or {}
+        why = claim_reading_problems(reading, points=points)
+        if why:
+            return _bank_refuse(bank, "; ".join(why) + ".")
+        kind, who = (
+            "corroborate" if reading["verdict"] == "agree" else "contradict",
+            reading["round"],
+        )
+        action = {"id": reading["claim"], "says": reading.get("says"), "date": reading["date"]}
+    c = _bank_find(bank, action["id"]) if action.get("id") else None
+    if kind in ("corroborate", "contradict", "review", "dispute", "edit", "comment") and c is None:
+        return _bank_refuse(bank, "no claim %s in the bank." % action.get("id"))
+
+    if kind == "submit":
+        claim = {"standing": "checked", **action["claim"]}
+        claim.setdefault("id", "X%d" % (bank["n"] + 1))
+        why = claim_problems(claim, points=points, submission=True)
+        if why:
+            return _bank_refuse(bank, "; ".join(why) + ". Nothing entered the bank.")
+        if _bank_find(bank, claim["id"]):
+            return _bank_refuse(bank, "%s is in the bank already." % claim["id"])
+        bank = {**bank, "n": bank["n"] + 1, "claims": bank["claims"] + [claim_record(claim, who)]}
+        return _bank_done(bank, [claim["id"]], "%s submitted %s: checked." % (who, claim["id"]))
+
+    if kind == "corroborate":
+        return _claims_read(bank, c, who, "agree", date=action.get("date"))
+
+    if kind == "contradict":
+        return _claims_read(bank, c, who, "disagree", action.get("says"), action.get("date"))
+
+    if kind == "review":
+        if who not in clinicians:
+            return _bank_refuse(bank, "only a reviewing physician signs a claim.")
+        if c["standing"] == "lapsed":
+            return _bank_refuse(
+                bank,
+                "%s has lapsed with its source; review the claim from the new edition." % c["id"],
+            )
+        if action.get("agree"):
+            patch = dict(
+                standing="signed",
+                reread=False,
+                dispute=None,
+                demoted=False,
+                signed_at=len(c["readings"]),
+            )
+            if action.get("date"):
+                patch["signed"] = action["date"]
+            bank = _bank_put(bank, c["id"], **patch)
+            return _bank_done(
+                bank, [c["id"]], "%s read %s against its source and signed it." % (who, c["id"])
+            )
+        bank = _bank_put(bank, c["id"], standing="withdrawn", reread=False, demoted=False)
+        return _bank_done(
+            bank,
+            [c["id"]],
+            "%s read %s against its source and rejected it: withdrawn for everyone."
+            % (who, c["id"]),
+        )
+
+    if kind == "edit":
+        return _claims_edit(bank, c, who, action, clinicians, points)
+
+    if kind == "comment":
+        if who not in clinicians:
+            return _bank_refuse(bank, "only a reviewing physician comments on a claim.")
+        entry = {"at": action.get("at"), "note": action.get("note")}
+        why = _claim_history_problems({"comments": [entry]}, False)
+        if why:
+            return _bank_refuse(bank, "; ".join(why) + ".")
+        bank = _bank_put(bank, c["id"], comments=list(c.get("comments") or []) + [entry])
+        return _bank_done(bank, [c["id"]], "%s commented on %s." % (who, c["id"]))
+
+    if kind == "dispute":
+        if c["standing"] in ("withdrawn", "lapsed"):
+            return _bank_refuse(bank, "%s is not in use." % c["id"])
+        if c["dispute"]:
+            return _bank_refuse(bank, "%s already has an open dispute." % c["id"])
+        bank = _bank_put(bank, c["id"], dispute={"who": who})
+        return _bank_done(
+            bank,
+            [c["id"]],
+            "A learner in %s's session disputed feedback that rests on %s. Open dispute: no key "
+            "or card rests on it until it is settled." % (who, c["id"]),
+        )
+
+    if kind == "new_edition":
+        title = _claim_title({"source": {"title": action["source"]}})
+        hit = [
+            x["id"]
+            for x in bank["claims"]
+            if _claim_title(x) == title
+            and CLAIM_LAPSES.get(x.get("kind")) != "never"
+            and x["standing"] != "withdrawn"
+        ]
+        if not hit:
+            return _bank_done(
+                bank,
+                [],
+                "A new edition of %s appeared. No claim depended on it." % action["source"],
+            )
+        for cid in hit:
+            bank = _bank_put(bank, cid, standing="lapsed")
+        return _bank_done(
+            bank,
+            hit,
+            "A new edition of %s appeared: %s lapsed. Trial results and mechanisms from it "
+            "would have stayed." % (action["source"], ", ".join(hit)),
+        )
+
+    if kind == "demote":
+        hit = [x["id"] for x in bank["claims"] if claim_demote_due(x)]
+        for cid in hit:
+            bank = _bank_put(bank, cid, standing="contested", demoted=True, reread=False)
+        if not hit:
+            return _bank_done(bank, [], "The weekly demote rule took no signed claim.")
+        return _bank_done(
+            bank,
+            hit,
+            "The weekly demote rule took %s: later rounds read the source differently, more "
+            "often than they agreed, since the signature. Demoted to contested and back on the "
+            "signing page; until signed again it may do only what a corroborated claim may."
+            % ", ".join(hit),
+        )
+
+    return _bank_refuse(bank, "no action %s." % kind)
 
 
 # ==== COPY from clinical-cme cme_engine/claims_format.py: end ====

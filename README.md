@@ -13,7 +13,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   library only); `python3 check.py`
 - `decision_points.txt`: the sub-topics the check knows, each with its number of decision
   points, cut from clinical-cme's default blueprint
-- `tests/`: the check's tests, `python3 -m unittest discover -s tests`
+- `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
+  (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
+- `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`
 
 No session writes the bank: sessions submit, and a job checks each submission and files it.
 Nothing here holds a source's wording beyond a claim's anchor, or anything about a learner.

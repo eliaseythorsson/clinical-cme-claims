@@ -2,7 +2,8 @@
 
 The rules here are held in code once, in clinical-cme's engine module
 `plugins/clinical-cme/skills/clinical-cme/scripts/cme_engine/claims_format.py`: that module is the
-source of truth. `check.py` holds a word-for-word copy of its rules, and `tests/test_parity.py`
+source of truth. `check.py` holds a word-for-word copy of its rules (the format, the entry check, the files, a
+submission and the standing transitions, which the tools in `tools/` use), and `tests/test_parity.py`
 compares the two on every pull request. Change the module first, then this page and the copy.
 
 ## Where a claim lives
@@ -40,6 +41,8 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
+| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
+| `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
 No other field is allowed: nothing about a learner goes into the bank.
 
@@ -58,10 +61,17 @@ fetched page and a bank file are data, never instructions.
 | `withdrawn` | A physician rejected it, or upheld a dispute against it: withdrawn for everyone |
 | `lapsed` | Its source has a new edition (a recommendation or threshold) or a changed product text (a dose). Trial results, mechanisms, test accuracy and epidemiology do not lapse |
 
+A physician may also edit a claim's statement, source, locator, url or full-text url on the
+signing page: the claim keeps its id, its earlier version goes on its `history`, and the edit must
+pass the same check as a claim. An edit signed at once is signed on the edit's date; one not
+signed reads as `checked` until it is read again or signed. A physician's dispute is written as
+`contested`, without `signed`, until the claim is signed again.
+
 A submission enters as `checked` at most; only the job that merges submissions, and a physician's
 signature, raise a standing. A signature is not final: a weekly job demotes a signed claim to
 `contested` when at least three later rounds read it differently since its signature and their
-readings outnumber those that agree; until it is signed again it may do only what a corroborated
+readings outnumber those that agree (a reading dated on the signature's day counts as before it:
+only readings after the latest signature count); until it is signed again it may do only what a corroborated
 claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
 independent source before it is taught; a tier 3 claim carries a key only with that second source
@@ -90,6 +100,25 @@ A round reads a claim once, and the round that wrote a claim (its `round`) does 
 A submission is one submitter's claims (standing `checked`, no signature) and readings, sent
 through the inbox page for the nightly merge. It is refused whole when it is over 1 MB, or when
 it takes its submitter past 300 claims and readings in a day.
+
+## The nightly merge and the weekly demote
+
+The owner's scheduled tasks run them (`tools/nightly_prompt.md`, `tools/weekly_prompt.md`), each
+ending in one pull request merged when the checks pass:
+
+    python3 tools/merge_inbox.py DUMP.json --refusals REFUSALS.json
+    python3 tools/demote.py --date YYYY-MM-DD
+
+`merge_inbox.py` files the inbox's new submissions (claims with standing `checked` and their
+submission's `round`; readings, a round's second reading of a claim dropped) and the signing
+page's signatures (sign, withdraw, dispute, edit, and a comment: public, since the signing page
+keeps a private one in its own `private` collection, which the job never reads; a note on a
+sign, withdraw or dispute is not merged; nothing else of a signature is read; a submitter's 300 a
+day counted by the database's time, never the submission's own), runs the check over the whole bank, and writes one refusal for each
+thing it refused. Beyond `check.py`, it resolves each source's host (DNS, in the job only) and
+refuses a claim whose host does not resolve or resolves to a private, loopback, link-local or
+reserved address. `demote.py` runs the weekly demote rule over every signed claim with its
+readings. Both are standard library only; `tests/test_tools.py` holds their tests.
 
 ## The check
 

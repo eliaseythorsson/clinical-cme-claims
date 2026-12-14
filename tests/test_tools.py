@@ -1,0 +1,351 @@
+# SPDX-License-Identifier: MIT
+"""tools/merge_inbox.py and tools/demote.py (eliaseythorsson/clinical-cme#426) on a small
+synthetic bank in a temporary folder: a submission's claims and readings filed, a round's second
+reading dropped, the guards (shape, 1 MB, 300 a day, the resolved-address check), signatures
+(sign, withdraw, dispute, edit, comment: a signature's comment is public, and nothing of a signature but its
+known fields), and the weekly demote. Run: python3 -m unittest discover -s tests"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import bank as B  # noqa: E402 -- tools/ is on the path above
+import demote  # noqa: E402
+import merge_inbox  # noqa: E402
+
+import check  # noqa: E402
+
+WRITER = "f" * 16
+R1, R2, R3, R4 = ("%016x" % n for n in range(1, 5))
+AT = "2026-12-15T02:00:00Z"
+PUBLIC = ["93.184.216.34"]
+
+
+def resolver(host):
+    if host == "intranet-mirror.example.com":
+        return ["10.1.2.3"]
+    if host == "gone.example.com":
+        raise OSError("no such host")
+    return PUBLIC
+
+
+def claim(cid, point="RHEUM-01b", **fields):
+    out = {
+        "id": cid,
+        "point": point,
+        "statement": "Widgets are tuned once a week.",
+        "kind": "recommendation",
+        "tier": 1,
+        "source": {"title": "A widget guideline", "body": "A widget society", "year": 2025},
+        "url": "https://example.org/" + cid,
+        "locator": "Section 2",
+        "anchor": "widgets are tuned weekly",
+        "standing": "checked",
+        "origin": "round",
+        "checked": "2026-12-13",
+    }
+    out.update(fields)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def reading(cid, rnd, verdict="agree", date="2026-12-14", point="RHEUM-01b"):
+    out = {"claim": cid, "point": point, "round": rnd, "date": date, "verdict": verdict}
+    if verdict == "disagree":
+        out["says"] = "The page says once a month."
+    return out
+
+
+def submission(n, rnd, claims=(), readings=(), created="2026-12-14T20:00:00Z", who="u_anna"):
+    return {
+        "path": "inbox/%s/submissions/s%d" % (who, n),
+        "data": {
+            "round": rnd,
+            "created": created,
+            "claims": list(claims),
+            "readings": list(readings),
+            "engine": "8.13.0",
+        },
+    }
+
+
+def signature(n, cid, action, at=AT, **fields):
+    data = {"point": "RHEUM-01b", "claim": cid, "action": action, "note": None, "at": at}
+    data.update(fields)
+    return {"id": "g%d" % n, "data": data}
+
+
+class Bank(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        for folder in ("claims", "readings"):
+            os.makedirs(os.path.join(self.root, folder))
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim("b1", round=WRITER), claim("b2")])
+
+    def write(self, rel, rows):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def lines(self, rel):
+        path = os.path.join(self.root, *rel.split("/"))
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh if x.strip()]
+
+    def claims(self):
+        return {c["id"]: c for c in self.lines("claims/RHEUM/RHEUM-01b.jsonl")}
+
+    def merge(self, submissions=(), signatures=()):
+        dump = {"submissions": list(submissions), "signatures": list(signatures)}
+        return merge_inbox.merge(dump, root=self.root, resolver=resolver, at=AT)
+
+    def assertClean(self, out):
+        self.assertEqual(out["problems"], [])
+
+
+class Submissions(Bank):
+    def test_claims_and_readings_are_filed_and_a_second_reading_dropped(self):
+        sub = submission(
+            1,
+            R1,
+            claims=[claim("n1"), claim("n2", url="https://intranet-mirror.example.com/x")],
+            readings=[
+                reading("b1", R1),
+                reading("b1", R1, "disagree"),  # the same round again
+                reading("zz", R1),  # no such claim
+            ],
+        )
+        out, refusals = self.merge([sub])
+        self.assertClean(out)
+        self.assertEqual((out["claims"], out["readings"], out["dropped_readings"]), (1, 1, 1))
+        claims = self.claims()
+        self.assertEqual(list(claims), ["b1", "b2", "n1"])  # the file's order, then the new
+        self.assertEqual(claims["n1"]["round"], R1)
+        self.assertEqual(claims["b1"]["standing"], "corroborated")
+        self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [reading("b1", R1)])
+        reasons = [r["reason"] for r in refusals]
+        self.assertTrue(any("n2" in r and "private" in r for r in reasons), reasons)
+        self.assertTrue(any("zz" in r for r in reasons), reasons)
+        self.assertTrue(all(r["submission"] == sub["path"] and r["at"] == AT for r in refusals))
+        # the same submission again: the claim is passed over, the reading dropped
+        out, refusals = self.merge([sub])
+        self.assertEqual((out["claims"], out["passed_over"], out["dropped_readings"]), (0, 1, 2))
+
+    def test_a_disagreeing_reading_contests_a_claim_and_the_writer_cannot_read_its_own(self):
+        out, refusals = self.merge(
+            [
+                submission(1, R2, readings=[reading("b2", R2, "disagree")]),
+                submission(2, WRITER, readings=[reading("b1", WRITER)]),
+            ]
+        )
+        self.assertEqual(self.claims()["b2"]["standing"], "contested")
+        self.assertTrue(any("does not read it" in r["reason"] for r in refusals), refusals)
+
+    def test_a_submission_is_refused_whole_when_out_of_shape_too_big_or_past_the_day(self):
+        big = claim("n1", statement="w" * 400)
+        many = [dict(big, id="m%d" % i) for i in range(2600)]  # over 1 MB
+        subs = [
+            submission(1, R1, claims=many),
+            dict(submission(2, R1), data={"round": R1, "created": AT, "who": "anna"}),
+            dict(submission(3, R1), path="elsewhere/s3"),
+            submission(4, R2, claims=[claim("d%d" % i) for i in range(200)]),
+            submission(5, R3, claims=[claim("e%d" % i) for i in range(150)]),  # 350 today
+            submission(6, R4, claims=[claim("f1")], who="u_bjorn"),
+        ]
+        out, refusals = self.merge(subs)
+        whole = {r["submission"]: r["reason"] for r in refusals if "refused whole" in r["reason"]}
+        self.assertIn("1 MB", whole["inbox/u_anna/submissions/s1"])
+        self.assertIn("fields not in", whole["inbox/u_anna/submissions/s2"])
+        self.assertIn("elsewhere/s3", whole)
+        self.assertIn("at most 300 a day", whole["inbox/u_anna/submissions/s5"])
+        self.assertEqual(out["claims"], 201)
+        self.assertEqual(len(out["submissions"]), 6)
+        self.assertClean(out)
+
+    def test_the_day_is_the_databases_not_the_submitters_and_no_signature_comes_in_one(self):
+        def at(sub, when):
+            return dict(sub, updatedAt=when)
+
+        subs = [
+            at(submission(1, R1, claims=[claim("g%d" % i) for i in range(200)]), AT),
+            at(
+                submission(  # a `created` of another day does not open a new day's 300
+                    2,
+                    R2,
+                    claims=[claim("h%d" % i) for i in range(150)],
+                    created="2026-12-31T00:00:00Z",
+                ),
+                AT,
+            ),
+            dict(submission(3, R3), data=dict(submission(3, R3)["data"], signatures=[{}])),
+            submission(4, R4, claims=[claim("s1", standing="signed", signed="2026-12-01")]),
+            submission(5, None, readings=[reading("b2", R1)]),
+        ]
+        out, refusals = self.merge(subs)
+        why = {}
+        for r in refusals:
+            why.setdefault(r["submission"], r["reason"])
+        self.assertIn("at most 300 a day", why["inbox/u_anna/submissions/s2"])
+        self.assertIn("fields not in", why["inbox/u_anna/submissions/s3"])
+        self.assertIn("signed", why["inbox/u_anna/submissions/s4"])
+        self.assertIn("not the submission's round", why["inbox/u_anna/submissions/s5"])
+        self.assertNotIn("s1", self.claims())
+        self.assertEqual(out["claims"], 200)
+
+    def test_the_resolved_address_check(self):
+        cache = {}
+        self.assertEqual(B.host_problems("url", "https://example.org/a", resolver, cache), [])
+        found = B.host_problems("url", "https://intranet-mirror.example.com/a", resolver, cache)
+        self.assertIn("10.1.2.3", found[0])
+        self.assertIn(
+            "does not resolve", B.host_problems("url", "https://gone.example.com/", resolver)[0]
+        )
+        self.assertIn("https", B.host_problems("url", "http://example.org/", resolver)[0])
+        loop = B.host_problems("url", "https://a.example.net/", lambda h: ["::ffff:127.0.0.1"])
+        self.assertTrue(loop)
+        out, refusals = self.merge(
+            [submission(1, R1, claims=[claim("n1", fulltext_url="https://gone.example.com/x")])]
+        )
+        self.assertEqual(out["claims"], 0)
+        self.assertIn("does not resolve", refusals[0]["reason"])
+
+
+class Signatures(Bank):
+    def test_sign_withdraw_and_dispute(self):
+        out, refusals = self.merge(
+            signatures=[
+                signature(1, "b1", "sign"),
+                signature(2, "b2", "sign", at="2026-12-14T09:00:00Z"),
+                signature(3, "b2", "dispute", at="2026-12-15T09:00:00Z", note="Table 2 says x."),
+                signature(4, "nope", "sign"),
+                signature(5, "b1", "dispute"),  # a dispute needs its note
+            ]
+        )
+        self.assertClean(out)
+        claims = self.claims()
+        self.assertEqual(
+            (claims["b1"]["standing"], claims["b1"]["signed"]), ("signed", "2026-12-15")
+        )
+        self.assertEqual(claims["b2"]["standing"], "contested")  # an open dispute
+        self.assertNotIn("signed", claims["b2"])
+        self.assertNotIn("comments", claims["b2"])  # a dispute's note is not merged
+        self.assertEqual([r["submission"] for r in refusals], ["signatures/g4", "signatures/g5"])
+        out, _ = self.merge(signatures=[signature(5, "b1", "withdraw")])
+        self.assertEqual(self.claims()["b1"]["standing"], "withdrawn")
+
+    def test_an_edit_keeps_the_id_and_history_and_signs_when_asked(self):
+        edit = {"statement": "Widgets are tuned twice a week.", "locator": "Table 3"}
+        out, refusals = self.merge(signatures=[signature(1, "b1", "edit", edit=edit, sign=True)])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        b1 = self.claims()["b1"]
+        self.assertEqual(
+            (b1["statement"], b1["standing"], b1["signed"]),
+            (edit["statement"], "signed", "2026-12-15"),
+        )
+        self.assertEqual(b1["history"][0]["statement"], "Widgets are tuned once a week.")
+        self.assertEqual(b1["history"][0]["at"], AT)
+        bad = {"url": "https://intranet-mirror.example.com/a"}
+        out, refusals = self.merge(signatures=[signature(2, "b2", "edit", edit=bad)])
+        self.assertIn("private", refusals[0]["reason"])
+        self.assertNotIn("history", self.claims()["b2"])
+        out, refusals = self.merge(
+            signatures=[signature(3, "b2", "edit", edit={"statement": "<i>x</i>"})]
+        )
+        self.assertIn("plain text", refusals[0]["reason"])
+
+    def test_a_comment_signature_reaches_the_bank_and_nothing_else_of_a_signature(self):
+        # A comment in `signatures` is public (the signing page keeps private ones in its
+        # `private` collection, which the job never reads); no other field of a signature is read.
+        secret = "PRIVATE PASSAGE copied from the guideline"
+        sigs = [
+            signature(1, "b1", "comment", note="Public: checked against table 2."),
+            signature(3, "b2", "comment", note="  ", passage=secret),
+            signature(4, "b2", "sign", note="private sign note", passage=secret, passages=[secret]),
+            signature(5, "b2", "edit", edit={"locator": "Table 4", "passage": secret}, note="x"),
+            signature(6, "b2", "edit", edit={"locator": "Table 4"}, note="x", comments=[secret]),
+        ]
+        out, refusals = self.merge(signatures=sigs)
+        self.assertClean(out)
+        self.assertEqual(
+            [r["submission"] for r in refusals], ["signatures/g3", "signatures/g5"], refusals
+        )
+        claims = self.claims()
+        self.assertEqual(
+            claims["b1"]["comments"],
+            [{"at": AT, "note": "Public: checked against table 2."}],
+        )
+        self.assertNotIn("comments", claims["b2"])
+        self.assertEqual(claims["b2"]["locator"], "Table 4")
+        for folder, _, files in os.walk(self.root):
+            for name in files:
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    text = fh.read()
+                self.assertNotIn("PRIVATE", text, name)
+                self.assertNotIn("private", text.lower().replace("private or", ""), name)
+
+
+class Demote(Bank):
+    def test_three_later_disagreements_demote_a_signed_claim(self):
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [claim("b1", standing="signed", signed="2026-12-10"), claim("b2")],
+        )
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [
+                reading("b1", R1, "disagree", date="2026-12-10"),  # the signature's day: before it
+                reading("b1", R2, "disagree", date="2026-12-11"),
+                reading("b1", R3, "disagree", date="2026-12-12"),
+            ],
+        )
+        out = demote.demote(root=self.root)
+        self.assertEqual(out["demoted"], [])
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            self.lines("readings/RHEUM/RHEUM-01b.jsonl")
+            + [reading("b1", R4, "disagree", date="2026-12-13")],
+        )
+        out = demote.demote(root=self.root, date="2026-12-20")
+        self.assertEqual(out["demoted"], ["b1"])
+        self.assertEqual(out["problems"], [])
+        b1 = self.claims()["b1"]
+        self.assertEqual((b1["standing"], b1["signed"]), ("contested", "2026-12-10"))
+
+    def test_the_command_lines(self):
+        path = os.path.join(self.root, "dump.json")
+        refused = os.path.join(self.root, "refusals.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"submissions": [submission(1, R1, claims=[claim("n1", url="http://x.org")])]}, fh
+            )
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = merge_inbox.main(
+                [path, "--refusals", refused, "--root", self.root, "--no-resolve"]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(printed.getvalue())["submissions"], ["inbox/u_anna/submissions/s1"]
+        )
+        with open(refused, encoding="utf-8") as fh:
+            self.assertIn("https", json.load(fh)[0]["reason"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(demote.main(["--root", self.root]), 0)
+        self.assertTrue(check.load_points())
+
+
+if __name__ == "__main__":
+    unittest.main()
