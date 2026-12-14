@@ -95,6 +95,9 @@ def write_bank(bank, order, subtopics, new_readings=(), root=ROOT):
     return written
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def resolve(host):
     """The addresses a host name resolves to (the job's DNS; never at check time)."""
     return [info[4][0] for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)]
@@ -112,7 +115,7 @@ def host_problems(name, url, resolver=resolve, cache=None):
     if host not in cache:
         try:
             addresses = resolver(host)
-        except (OSError, UnicodeError) as e:
+        except (OSError, UnicodeError, ValueError) as e:
             cache[host] = ["%s: the host %s does not resolve (%s)" % (name, host, type(e).__name__)]
             return cache[host]
         bad = []
@@ -122,8 +125,12 @@ def host_problems(name, url, resolver=resolve, cache=None):
             except ValueError:
                 bad.append(str(a))
                 continue
-            if ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour):
+            if ip.version == 6 and ip in NAT64:  # 64:ff9b::/96 carries an IPv4 address
+                ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            elif ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour):
                 ip = ip.ipv4_mapped or ip.sixtofour
+            elif ip.version == 6 and ip.teredo:
+                ip = ip.teredo[1]
             if not ip.is_global or ip.is_multicast:
                 bad.append(str(ip))
         if not addresses:

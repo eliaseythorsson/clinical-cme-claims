@@ -8,13 +8,15 @@
 
 DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
 
-    {"submissions": [{"path": "inbox/<submitter>/submissions/<id>", "data": {round, created,
-                      claims, readings, engine}}, ...],
-     "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at,
-                      public}}, ...]}
+    {"submissions": [{"path": "inbox/<submitter>/submissions/<id>", "updatedAt": "<the
+                      database's time>", "data": {round, created, claims, readings, engine}},
+                     ...],
+     "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at}},
+                     ...]}
 
 Every submission, oldest `created` first: refused whole when it is not of the format's shape,
-over 1 MB, or past 300 claims and readings from its submitter on its day (counted over the dump);
+over 1 MB, or past 300 claims and readings from its submitter on its day (counted over the dump,
+by the database's day: below);
 each claim then enters with standing checked, `round` set from the submission's (the entry check
 in submission mode, and the resolved-address check of its url and full-text url: DNS here, never
 in check.py; a host that resolves to no address, or to a private, loopback, link-local or
@@ -23,10 +25,14 @@ bank claim is counted by `claims_reduce` `read` (corroborated, contested, a sign
 and appended to its readings file, a round's second reading of a claim dropped. Then every
 signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
 signed on the date of `at`; withdraw → `review` not agreed; dispute → an open dispute, written as
-contested without a signature until it is signed again; edit → `edit` (with `sign`); comment →
-`comment`. A note is merged as a comment only when the signature is marked `"public": true`;
-nothing else of a signature document is read (a private comment, a source passage or any other
-field never reaches the bank). Then check.py's check runs over the whole bank.
+contested without a signature until it is signed again; edit → `edit` (`edit`, `sign`, `date`);
+comment → `comment` (`text`, `date`): the pages' contract, as the engine applies signed.json
+(#427). A comment is public by being a signature (a private one is a `private` document of the
+signing page, which the job never reads); the note of a sign, withdraw or dispute is not merged;
+nothing else of a signature document is read. Then check.py's check runs over the whole bank.
+
+A submitter's day is the day the page's database last wrote the submission (its `updatedAt` in
+the dump, never the submission's own `created`), else the run's day.
 
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
@@ -48,7 +54,7 @@ from bank import check  # noqa: E402
 
 OWNER = "owner"
 SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine")
-SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at", "public")
+SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
 
@@ -118,7 +124,9 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             continue
         claims, readings = data.get("claims") or [], data.get("readings") or []
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-        day = (who, data["created"][:10])
+        stamp = sub.get("updatedAt")  # the database's time, not the submitter's word
+        stamp = stamp if isinstance(stamp, str) and check.CLAIM_AT_RE.match(stamp) else at
+        day = (who, stamp[:10])
         refused = check.bank_submission_problems(
             size, len(claims) + len(readings), today=day_counts.get(day, 0)
         )
@@ -128,8 +136,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         day_counts[day] = day_counts.get(day, 0) + len(claims) + len(readings)
         reasons, rnd = [], data.get("round")
         for claim in claims:
-            if isinstance(claim, dict) and rnd and "round" not in claim:
-                claim = dict(claim, round=rnd)
+            if isinstance(claim, dict) and rnd:
+                claim = dict(claim, round=rnd)  # the submission's round, whatever the line says
             cid = claim.get("id") if isinstance(claim, dict) else None
             found = check.claim_problems(claim, points=points, submission=True)
             if not found:
@@ -150,7 +158,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
                 reasons.append("claim %s: %s" % (cid, bank["log"][0]["text"]))
         for reading in readings:
             found = check.claim_reading_problems(reading, points=points)
-            if not found and rnd and reading.get("round") != rnd:
+            if not found and reading.get("round") != rnd:
                 found = ["round: not the submission's round"]
             record = None
             if not found:
@@ -233,7 +241,9 @@ def _signature(bank, data, points, resolver, cache):
     if record is None:
         return bank, "signature: no claim %s in the bank file of %s" % (cid, point), None
     sub = check.claim_subtopic(point)
-    note = data.get("note") if data.get("public") is True else None  # private notes stay private
+    note = data.get("note")
+    if action in ("dispute", "comment") and not (isinstance(note, str) and note.strip()):
+        return bank, "signature: a %s needs its note" % action, None
     steps = []
     if action == "sign":
         steps.append({"type": "review", "agree": True, "date": at[:10]})
@@ -244,19 +254,22 @@ def _signature(bank, data, points, resolver, cache):
             steps.append({"type": "dispute"})
     elif action == "edit":
         fields = data.get("edit") if isinstance(data.get("edit"), dict) else {}
-        fields = {k: fields[k] for k in check.CLAIM_EDITABLE if k in fields}
+        if not fields or set(fields) - set(check.CLAIM_EDITABLE):
+            return (
+                bank,
+                "signature: an edit changes only %s" % ", ".join(check.CLAIM_EDITABLE),
+                None,
+            )
         for name in ("url", "fulltext_url"):
             if fields.get(name) is not None:
                 found = B.host_problems(name, fields[name], resolver, cache)
                 if found:
                     return bank, "edit of %s: %s" % (cid, "; ".join(found)), None
-        steps.append({"type": "edit", "fields": fields, "sign": data.get("sign") is True, "at": at})
-    elif action == "comment" and note is None:
-        return bank, None, None  # a private comment: nothing goes to the bank
-    if note is not None:
-        steps.append({"type": "comment", "note": note, "at": at})
+        steps.append({"type": "edit", "edit": fields, "sign": data.get("sign") is True})
+    elif action == "comment":
+        steps.append({"type": "comment", "text": note.strip()})
     for step in steps:
-        step.update(who=OWNER, id=record["id"])
+        step.update(who=OWNER, id=record["id"], date=at[:10])
         before = bank
         bank = check.claims_reduce(bank, step, clinicians=(OWNER,), points=points)
         if not bank["changed"]:

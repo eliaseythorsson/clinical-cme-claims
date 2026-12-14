@@ -2,7 +2,7 @@
 """tools/merge_inbox.py and tools/demote.py (eliaseythorsson/clinical-cme#426) on a small
 synthetic bank in a temporary folder: a submission's claims and readings filed, a round's second
 reading dropped, the guards (shape, 1 MB, 300 a day, the resolved-address check), signatures
-(sign, withdraw, dispute, edit, comments: only public ones, and nothing of a signature but its
+(sign, withdraw, dispute, edit, comment: a signature's comment is public, and nothing of a signature but its
 known fields), and the weekly demote. Run: python3 -m unittest discover -s tests"""
 
 import contextlib
@@ -175,6 +175,36 @@ class Submissions(Bank):
         self.assertEqual(len(out["submissions"]), 6)
         self.assertClean(out)
 
+    def test_the_day_is_the_databases_not_the_submitters_and_no_signature_comes_in_one(self):
+        def at(sub, when):
+            return dict(sub, updatedAt=when)
+
+        subs = [
+            at(submission(1, R1, claims=[claim("g%d" % i) for i in range(200)]), AT),
+            at(
+                submission(  # a `created` of another day does not open a new day's 300
+                    2,
+                    R2,
+                    claims=[claim("h%d" % i) for i in range(150)],
+                    created="2026-12-31T00:00:00Z",
+                ),
+                AT,
+            ),
+            dict(submission(3, R3), data=dict(submission(3, R3)["data"], signatures=[{}])),
+            submission(4, R4, claims=[claim("s1", standing="signed", signed="2026-12-01")]),
+            submission(5, None, readings=[reading("b2", R1)]),
+        ]
+        out, refusals = self.merge(subs)
+        why = {}
+        for r in refusals:
+            why.setdefault(r["submission"], r["reason"])
+        self.assertIn("at most 300 a day", why["inbox/u_anna/submissions/s2"])
+        self.assertIn("fields not in", why["inbox/u_anna/submissions/s3"])
+        self.assertIn("signed", why["inbox/u_anna/submissions/s4"])
+        self.assertIn("not the submission's round", why["inbox/u_anna/submissions/s5"])
+        self.assertNotIn("s1", self.claims())
+        self.assertEqual(out["claims"], 200)
+
     def test_the_resolved_address_check(self):
         cache = {}
         self.assertEqual(B.host_problems("url", "https://example.org/a", resolver, cache), [])
@@ -199,8 +229,9 @@ class Signatures(Bank):
             signatures=[
                 signature(1, "b1", "sign"),
                 signature(2, "b2", "sign", at="2026-12-14T09:00:00Z"),
-                signature(3, "b2", "dispute", at="2026-12-15T09:00:00Z"),
+                signature(3, "b2", "dispute", at="2026-12-15T09:00:00Z", note="Table 2 says x."),
                 signature(4, "nope", "sign"),
+                signature(5, "b1", "dispute"),  # a dispute needs its note
             ]
         )
         self.assertClean(out)
@@ -210,8 +241,8 @@ class Signatures(Bank):
         )
         self.assertEqual(claims["b2"]["standing"], "contested")  # an open dispute
         self.assertNotIn("signed", claims["b2"])
-        self.assertEqual(len(refusals), 1)
-        self.assertEqual(refusals[0]["submission"], "signatures/g4")
+        self.assertNotIn("comments", claims["b2"])  # a dispute's note is not merged
+        self.assertEqual([r["submission"] for r in refusals], ["signatures/g4", "signatures/g5"])
         out, _ = self.merge(signatures=[signature(5, "b1", "withdraw")])
         self.assertEqual(self.claims()["b1"]["standing"], "withdrawn")
 
@@ -226,7 +257,7 @@ class Signatures(Bank):
             (edit["statement"], "signed", "2026-12-15"),
         )
         self.assertEqual(b1["history"][0]["statement"], "Widgets are tuned once a week.")
-        self.assertEqual(b1["history"][0]["at"], AT)
+        self.assertEqual(b1["history"][0]["until"], AT[:10])
         bad = {"url": "https://intranet-mirror.example.com/a"}
         out, refusals = self.merge(signatures=[signature(2, "b2", "edit", edit=bad)])
         self.assertIn("private", refusals[0]["reason"])
@@ -236,22 +267,26 @@ class Signatures(Bank):
         )
         self.assertIn("plain text", refusals[0]["reason"])
 
-    def test_only_public_comments_reach_the_bank_and_nothing_else_of_a_signature(self):
+    def test_a_comment_signature_reaches_the_bank_and_nothing_else_of_a_signature(self):
+        # A comment in `signatures` is public (the signing page keeps private ones in its
+        # `private` collection, which the job never reads); no other field of a signature is read.
         secret = "PRIVATE PASSAGE copied from the guideline"
         sigs = [
-            signature(1, "b1", "comment", note="Public: checked against table 2.", public=True),
-            signature(2, "b1", "comment", note="My private thought " + secret),
-            signature(3, "b2", "comment", note="No public field", passage=secret),
+            signature(1, "b1", "comment", note="Public: checked against table 2."),
+            signature(3, "b2", "comment", note="  ", passage=secret),
             signature(4, "b2", "sign", note="private sign note", passage=secret, passages=[secret]),
             signature(5, "b2", "edit", edit={"locator": "Table 4", "passage": secret}, note="x"),
+            signature(6, "b2", "edit", edit={"locator": "Table 4"}, note="x", comments=[secret]),
         ]
         out, refusals = self.merge(signatures=sigs)
         self.assertClean(out)
-        self.assertEqual(refusals, [])
+        self.assertEqual(
+            [r["submission"] for r in refusals], ["signatures/g3", "signatures/g5"], refusals
+        )
         claims = self.claims()
         self.assertEqual(
             claims["b1"]["comments"],
-            [{"at": AT, "note": "Public: checked against table 2."}],
+            [{"date": AT[:10], "text": "Public: checked against table 2."}],
         )
         self.assertNotIn("comments", claims["b2"])
         self.assertEqual(claims["b2"]["locator"], "Table 4")

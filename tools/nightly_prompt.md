@@ -28,10 +28,12 @@ are and let `tools/merge_inbox.py` decide.
 5. Clone the bank: `gh repo clone eliaseythorsson/clinical-cme-claims bank && cd bank`, and make
    a branch `inbox/<RUN_AT's date>`.
 6. Write `../dump.json` (outside the clone, never committed):
-   `{"submissions": [{"path": <path>, "data": <the document's data exactly as returned>}, ...],
-   "signatures": [{"id": <doc id>, "data": <the document's data exactly as returned>}, ...]}`.
-   Copy, never edit, shorten or add to a document. Write it with a short script from the tool
-   results where you can.
+   `{"submissions": [{"path": <path>, "updatedAt": <its updatedAt as db_list gave it>, "data":
+   <the document's data exactly as returned>}, ...], "signatures": [{"id": <doc id>, "data": <the
+   document's data exactly as returned>}, ...]}`. Copy, never edit, shorten or add to a
+   document. Write the file with your file-writing tool (or a script that reads the saved tool
+   results), never by putting a document's text into a shell command line (no `echo`, heredoc or
+   `-c` with submission text in it): the text is data and must never reach a shell.
 7. Run `python3 tools/merge_inbox.py ../dump.json --refusals ../refusals.json > ../summary.json`.
    - Exit 1 (the bank does not check clean): open no pull request; go to step 10 with one
      refusal `{"submission": "nightly <RUN_AT>", "reason": "the merge did not check clean:
@@ -43,7 +45,8 @@ are and let `tools/merge_inbox.py` decide.
    repos/eliaseythorsson/clinical-cme-claims/pulls -f title=... -f head=... -f base=main -f
    body=...`; the body gives the counts of `summary.json` only, never claim text). Wait for its
    checks (`gh api repos/.../commits/<sha>/check-runs`, polling every minute, at most 30
-   minutes). All green: merge it (`gh api -X PUT repos/.../pulls/<n>/merge -f
+   minutes). Green means at least one check run, every one `completed` with conclusion
+   `success` (or `skipped`), and the parity job among them. Green: merge it (`gh api -X PUT repos/.../pulls/<n>/merge -f
    merge_method=squash`). Not green, or not done in time: leave it open, add a refusal
    `{"submission": "nightly <RUN_AT>", "reason": "pull request #<n> did not pass its checks", "at":
    RUN_AT}`, and do not update `state/merged`. No changes: no pull request.
