@@ -134,13 +134,20 @@ and claims with a reading dated in the last 8 weeks. FILE is a JSON list of `id`
 `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
 are written as ordinary readings, and the usual rules raise or contest standings.
 
-`lapse` never guesses. FILE is a JSON list the session writes from the central guideline checks
-(a record with status `superseded`): `[{"tag": "<superseded tag>", "successor": "<new tag>"}]`.
+`lapse` never guesses. FILE is a JSON list, `[{"tag": "<superseded tag>", "successor": "<new
+tag>"}]`, that the session writes from two sources and nothing else: the `superseded_by` records
+of clinical-cme's central guideline checks (`templates/guideline_checks.json`, status
+`superseded`), and a newer edition of the same tag family in the library summary that the owner
+has confirmed. The tool reads only FILE, never those sources.
 A claim whose `source.title` is the old tag (case and spacing ignored, nothing looser) and whose
 kind lapses with an edition (`recommendation`, `threshold`) becomes `lapsed`. A dose lapses only on
 a changed product text, so never here; trial results, mechanisms, test accuracy and epidemiology
 never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay as they are. No
-successor record, no lapse. `--dry-run` writes nothing.
+successor record, no lapse. The format's own transition (`new_edition`) does the change, one
+sub-topic at a time. A bank that does not check clean is refused before anything is written.
+`--date` is the day of the run, printed in the report only: the format has no lapse date (a
+claim's `checked` stays the day it was checked; the commit dates the lapse). `--dry-run` writes
+nothing.
 
 ## The check
 

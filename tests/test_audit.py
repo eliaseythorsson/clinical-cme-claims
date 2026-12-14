@@ -116,6 +116,39 @@ class Sample(Base):
         wider = {c["id"] for c in self.draw(500, exclude_weeks=12)["claims"]}
         self.assertEqual(everything - wider, {"dose-0", "dose-1"})
 
+    def test_the_window_ends_eight_weeks_back_to_the_day(self):
+        # 2026-12-14 less 8 weeks is 2026-10-19: a reading that day is in the window, one the day
+        # before is not
+        base = {"point": "RHEUM-01b", "verdict": "agree"}
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [
+                {**base, "claim": "dose-0", "round": "a" * 16, "date": "2026-10-19"},
+                {**base, "claim": "dose-1", "round": "b" * 16, "date": "2026-10-18"},
+                {**base, "claim": "dose-2", "round": "c" * 16, "date": "2026-12-14"},
+            ],
+        )
+        got = {c["id"] for c in self.draw(500)["claims"]}
+        self.assertNotIn("dose-0", got)
+        self.assertIn("dose-1", got)
+        self.assertNotIn("dose-2", got)
+        self.assertEqual(self.draw(500)["excluded"], 2)
+
+    def test_a_reading_of_another_subtopic_does_not_exclude_a_claim_of_the_same_id(self):
+        self.write(
+            "readings/RHEUM/RHEUM-01a.jsonl",
+            [
+                {
+                    "claim": "dose-0",
+                    "point": "RHEUM-01a",
+                    "round": ROUND,
+                    "date": "2026-12-01",
+                    "verdict": "agree",
+                }
+            ],
+        )
+        self.assertIn("dose-0", {c["id"] for c in self.draw(500)["claims"]})
+
     def test_withdrawn_and_lapsed_claims_are_not_drawn(self):
         self.write(
             "claims/RHEUM/RHEUM-01b.jsonl",
@@ -172,6 +205,54 @@ class Lapse(Base):
         self.assertEqual(st["withdrawn-rec"], "withdrawn")
         self.assertEqual(st["other-rec"], "checked")
         self.assertEqual(st["new-rec"], "checked")
+
+    def test_tags_that_share_a_prefix_or_a_year_do_not_match(self):
+        near = (
+            "Widget guideline 2020 update",
+            "Widget guideline 202",
+            "Widget guideline 20201",
+            "Widget guideline",
+            "Widget guidelines 2020",
+            "Widget guideline 2020 (focused)",
+            "Big widget guideline 2020",
+            "Gadget guideline 2020",
+            "Widget-guideline 2020",
+        )
+        rows = [claim("near-%d" % i, title=t) for i, t in enumerate(near)]
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows + [claim("exact", title=OLD)])
+        self.assertEqual(self.lapse()[0], 0)
+        st = self.standings()
+        self.assertEqual(st.pop("exact"), "lapsed")
+        self.assertEqual(set(st.values()), {"checked"})
+        # and the other way round: a successors file naming a near tag leaves OLD alone
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows + [claim("exact", title=OLD)])
+        for t in near:
+            self.successors({t: NEW})
+            out = json.loads(self.lapse()[1])
+            self.assertEqual(out["lapsed"], ["near-%d" % near.index(t)], t)
+        self.assertEqual(self.standings()["exact"], "checked")
+
+    def test_the_same_id_in_another_subtopic_is_not_lapsed_with_it(self):
+        self.write(
+            "claims/RHEUM/RHEUM-01a.jsonl",
+            [
+                claim("c-recommendation", "trial_result", point="RHEUM-01a"),
+                claim("c-threshold", title="Another widget guideline 2021", point="RHEUM-01a"),
+            ],
+        )
+        self.assertEqual(self.lapse()[0], 0)
+        path = os.path.join(self.root, "claims", "RHEUM", "RHEUM-01a.jsonl")
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual({json.loads(x)["standing"] for x in fh}, {"checked"})
+        self.assertEqual(self.standings()["c-recommendation"], "lapsed")
+
+    def test_a_bank_that_does_not_check_clean_is_refused_and_changes_nothing(self):
+        path = os.path.join(self.root, "claims", "RHEUM", "RHEUM-01b.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({**claim("broken"), "kind": "rumour"}) + "\n")
+        before = self.snapshot()
+        self.assertEqual(self.lapse()[0], 2)
+        self.assertEqual(self.snapshot(), before)
 
     def test_no_successor_no_lapse(self):
         self.successors({"Some other tag 1999": NEW})

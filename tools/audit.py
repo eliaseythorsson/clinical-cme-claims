@@ -16,9 +16,9 @@ is a JSON list, one object a claim, with these keys and no others: `id`, `point`
 `source` (the claim's source object), `url`, `locator`.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
-explicit and never guessed: FILE is a JSON list the session writes from the central guideline
-checks (clinical-cme's `templates/guideline_checks.json`, a record with status `superseded`: its
-`tag` and its `superseded_by`, the successor tag):
+explicit and never guessed: FILE is a JSON list the session writes from
+clinical-cme's `templates/guideline_checks.json` (a record with status `superseded`: its `tag` and
+its `superseded_by`, the successor tag) and from newer editions the owner confirms:
 
     [{"tag": "<the superseded tag>", "successor": "<the tag that replaces it>"}, ...]
 
@@ -28,10 +28,16 @@ collapsed), and by nothing looser. Only the kinds that lapse with a new edition 
 `CLAIM_LAPSES` as "edition" (recommendation, threshold). A dose lapses on a changed product text,
 which this command never reads; trial results, mechanisms, test accuracy and epidemiology never
 lapse. A withdrawn or lapsed claim is left as it is, and so is a claim whose source already is the
-successor. The change is the format's own transition, `claims_reduce` "new_edition". With
-`--dry-run` the claims that would lapse are printed and nothing is written. `--date` is the day of
-the run, validated and reported. Exit 0 when the bank checks clean after the change, 1 when it does
-not, 2 for a successors file that cannot be read."""
+successor. The change is the format's own transition, `claims_reduce` "new_edition", run one
+sub-topic at a time (an id is unique in its file only). The successors file holds two kinds of
+entry and nothing else: the `superseded_by` records of the central guideline checks, and a newer
+edition of the same tag family in the library summary that the owner has confirmed in the session.
+This command reads neither source itself; it reads only the file. With `--dry-run` the claims that
+would lapse are printed and nothing is written. `--date` is the day of the run: validated and
+printed in the report, stored in no claim (the format has no lapse date; a claim's `checked` stays
+the day it was checked, and the commit dates the lapse). A bank that does not check clean before
+the change is refused and nothing is written. Exit 0 when the bank checks clean after the change,
+1 when it does not, 2 for a successors file that cannot be read or a bank that is not clean."""
 
 import argparse
 import datetime
@@ -140,45 +146,59 @@ def read_successors(path):
 
 def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
     """Lapse the claims of the superseded tags. Returns {"lapsed": [ids], "by_tag": {tag: n},
-    "written": [paths], "problems": [...]}."""
+    "written": [paths], "problems": [...]}. ValueError, and nothing written, when the bank does
+    not check clean before the change (a claim the check leaves out would be lost on rewrite)."""
     parse_date(date)
     points = check.load_points() if points is None else points
+    folders = [os.path.join(root, f) for f in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER)]
+    folders = [f for f in folders if os.path.isdir(f)]
+    if not dry_run:
+        before, _ = check.check(folders, points=points, root=root)
+        if before:
+            raise ValueError(
+                "the bank does not check clean (%d problems); nothing lapsed" % len(before)
+            )
     bank, order, _ = B.read_bank(root, points)
-    by_tag, hit = {}, []
+    subtopic = lambda c: check.claim_subtopic(str(c.get("point")))  # noqa: E731 -- one-line key
+    by_tag, hit = {}, set()
     for _key, (tag, new) in sorted(successors.items()):
-        # only the kinds that lapse with a new edition go to the format's own transition
-        eligible = {
-            **bank,
-            "claims": [
-                c
-                for c in bank["claims"]
-                if check.CLAIM_LAPSES.get(c.get("kind")) == "edition"
+        # only the kinds that lapse with a new edition go to the format's own transition, one
+        # sub-topic at a time: an id is unique in its file only, and the transition finds by id
+        eligible = {}
+        for c in bank["claims"]:
+            if (
+                check.CLAIM_LAPSES.get(c.get("kind")) == "edition"
                 and c["standing"] not in ("withdrawn", "lapsed")
                 and check._claim_title(c) != check._claim_title({"source": new})
-            ],
-        }
-        done = check.claims_reduce(eligible, {"type": "new_edition", "source": tag}, points=points)
-        ids = list(done["changed"])
-        if ids:
-            by_tag[tag] = len(ids)
-            hit.extend(ids)
-            lapsed = set(ids)
+            ):
+                eligible.setdefault(subtopic(c), []).append(c)
+        found = set()
+        for sub, claims in sorted(eligible.items()):
+            done = check.claims_reduce(
+                {**bank, "claims": claims}, {"type": "new_edition", "source": tag}, points=points
+            )
+            found.update((sub, cid) for cid in done["changed"])
+        if found:
+            by_tag[tag] = len(found)
+            hit |= found
             bank = {
                 **bank,
                 "claims": [
-                    {**c, "standing": "lapsed"} if c["id"] in lapsed else c for c in bank["claims"]
+                    {**c, "standing": "lapsed"} if (subtopic(c), c["id"]) in found else c
+                    for c in bank["claims"]
                 ],
             }
     written = []
     problems = []
     if hit and not dry_run:
-        subs = {check.claim_subtopic(str(B.find(bank, cid)["point"])) for cid in hit}
-        written = B.write_bank(bank, order, subs, root=root)
-        folders = [os.path.join(root, f) for f in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER)]
-        problems, _ = check.check(
-            [f for f in folders if os.path.isdir(f)], points=points, root=root
-        )
-    return {"lapsed": sorted(hit), "by_tag": by_tag, "written": written, "problems": problems}
+        written = B.write_bank(bank, order, {sub for sub, _ in hit}, root=root)
+        problems, _ = check.check(folders, points=points, root=root)
+    return {
+        "lapsed": sorted(cid for _, cid in hit),
+        "by_tag": by_tag,
+        "written": written,
+        "problems": problems,
+    }
 
 
 def main(argv=None):
