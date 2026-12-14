@@ -257,7 +257,7 @@ class Signatures(Bank):
             (edit["statement"], "signed", "2026-12-15"),
         )
         self.assertEqual(b1["history"][0]["statement"], "Widgets are tuned once a week.")
-        self.assertEqual(b1["history"][0]["until"], AT[:10])
+        self.assertEqual(b1["history"][0]["at"], AT)
         bad = {"url": "https://intranet-mirror.example.com/a"}
         out, refusals = self.merge(signatures=[signature(2, "b2", "edit", edit=bad)])
         self.assertIn("private", refusals[0]["reason"])
@@ -286,7 +286,7 @@ class Signatures(Bank):
         claims = self.claims()
         self.assertEqual(
             claims["b1"]["comments"],
-            [{"date": AT[:10], "text": "Public: checked against table 2."}],
+            [{"at": AT, "note": "Public: checked against table 2."}],
         )
         self.assertNotIn("comments", claims["b2"])
         self.assertEqual(claims["b2"]["locator"], "Table 4")

@@ -41,8 +41,8 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
-| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, at most 50, each the fields a physician's edit changed (`statement`, `source`, `locator`, `url`, `fulltext_url`) as they were, `until` (the edit's date) and the earlier `signed` when it had one. Each passes the same checks as a claim's fields; never in a submission |
-| `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, at most 100, each `{"date", "text"}` (plain text, at most 1000 characters); shown on the signing page, never in a round; never in a submission |
+| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
+| `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
 No other field is allowed: nothing about a learner goes into the bank.
 

@@ -64,11 +64,12 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # that wrote it, as an anonymous hash of the learner's store and round id (never a name), so that
 # a reading from that round does not count; `signed` the date of its latest signature, which the
 # weekly demote rule counts readings from (ADR 0033), kept on a signed claim and on one demoted
-# from signed to contested; `history` the earlier versions of a claim a physician edited (issue
-# #427: each the edited fields as they were, `until` the date of the edit, and its `signed` when
-# it had one; the claim keeps its id); `comments` a physician's comments on it (`date`, `text`),
-# shown on the signing page, never in a round. Neither is in a submission. No other field is
-# allowed, so nothing about a learner reaches a bank file.
+# from signed to contested; `history` the claim's earlier versions, each a physician's edit on the
+# signing page replaced ({at: when it was replaced, and the fields of CLAIM_EDITABLE it had}, oldest
+# first; issue #426, owner's decision of 2026-12-14: an edit keeps the claim's id); `comments` the
+# physicians' notes on it ({at, note}, oldest first), shown on the signing page and never in a
+# round. History and comments are the bank's: never in a submission. No other field is allowed,
+# so nothing about a learner reaches a bank file.
 
 CLAIM_FIELDS = (
     "id",
@@ -85,10 +86,8 @@ CLAIM_FIELDS = (
     "checked",
 )
 CLAIM_OPTIONAL = ("fact", "fulltext_url", "round", "signed", "history", "comments")
-CLAIM_EDITABLE = ("statement", "source", "url", "fulltext_url", "locator")  # a physician's edit
-CLAIM_HISTORY_MAX = 50  # earlier versions kept
-CLAIM_COMMENTS_MAX = 100  # comments kept
-CLAIM_COMMENT_MAX = 1000  # characters
+CLAIM_EDITABLE = ("statement", "source", "locator", "url", "fulltext_url")  # a physician may edit
+CLAIM_COMMENT_FIELDS = ("at", "note")
 CLAIM_SOURCE_FIELDS = ("title", "body", "year")  # year: an integer, or null when the page has none
 CLAIM_KINDS = (
     "recommendation",
@@ -344,60 +343,51 @@ def claim_problems(claim, points=None, submission=False):
             out.append("signed: a submission is not signed; a physician signs in the bank")
         elif claim.get("standing") not in CLAIM_SIGNED_STANDINGS:
             out.append("signed: only on a signed claim, or one demoted from signed to contested")
-    for name in ("history", "comments"):
-        if name in claim and submission:
-            out.append(
-                "%s: a submission has none; a physician edits and comments in the bank" % name
+    out.extend(_claim_history_problems(claim, submission))
+    return out
+
+
+def _claim_history_problems(claim, submission):
+    """What is wrong with a claim's `history` and `comments` (the bank's own fields)."""
+    out = []
+    for name, allowed in (
+        ("history", ("at",) + CLAIM_EDITABLE),
+        ("comments", CLAIM_COMMENT_FIELDS),
+    ):
+        if name not in claim:
+            continue
+        entries = claim[name]
+        if submission:
+            out.append("%s: the bank's own; never in a submission" % name)
+            continue
+        if not isinstance(entries, list):
+            out.append("%s: a list" % name)
+            continue
+        for n, entry in enumerate(entries, 1):
+            where = "%s %d" % (name, n)
+            if not isinstance(entry, dict):
+                out.append("%s: an object" % where)
+                continue
+            extra = sorted(set(entry) - set(allowed))
+            if extra:
+                out.append("%s: fields not in the format: %s" % (where, ", ".join(extra)))
+            if not (isinstance(entry.get("at"), str) and CLAIM_AT_RE.match(entry["at"])):
+                out.append("%s: at, the date or ISO time" % where)
+            if name == "comments":
+                note = entry.get("note")
+                if not _claim_string(note):
+                    out.append("%s: note, as text" % where)
+                else:
+                    if len(note) > CLAIM_STATEMENT_MAX:
+                        out.append("%s: note over %d characters" % (where, CLAIM_STATEMENT_MAX))
+                    out.extend(_claim_text_problems(where + " note", note))
+                continue
+            fields = {k: entry[k] for k in CLAIM_EDITABLE if k in entry}
+            out.extend(
+                "%s: %s" % (where, p)
+                for p in claim_problems(fields)
+                if not p.startswith("missing: ")
             )
-    if "history" in claim and not submission:
-        out.extend(_claim_history_problems(claim["history"]))
-    if "comments" in claim and not submission:
-        out.extend(_claim_comments_problems(claim["comments"]))
-    return out
-
-
-def _claim_history_problems(history):
-    """What is wrong with a claim's `history`: a list of at most CLAIM_HISTORY_MAX earlier
-    versions, each the edited fields as they were (under the claim's own rules), `until` (the
-    date of the edit) and, when it was signed, `signed`."""
-    if not isinstance(history, list) or len(history) > CLAIM_HISTORY_MAX:
-        return ["history: a list of at most %d earlier versions" % CLAIM_HISTORY_MAX]
-    out = []
-    for n, old in enumerate(history, 1):
-        if not isinstance(old, dict):
-            out.append("history %d: an object" % n)
-            continue
-        extra = sorted(set(old) - set(CLAIM_EDITABLE) - {"until", "signed"})
-        if extra:
-            out.append("history %d: fields not in the format: %s" % (n, ", ".join(extra)))
-        for name in ("until", "signed"):
-            value = old.get(name, "" if name == "until" else None)
-            if value is not None and not (isinstance(value, str) and CLAIM_DATE_RE.match(value)):
-                out.append("history %d: %s, a date YYYY-MM-DD" % (n, name))
-        fields = {k: old[k] for k in CLAIM_EDITABLE if k in old}
-        out.extend(
-            "history %d: %s" % (n, p) for p in claim_problems(fields) if not p.startswith("missing")
-        )
-    return out
-
-
-def _claim_comments_problems(comments):
-    """What is wrong with a claim's `comments`: a list of at most CLAIM_COMMENTS_MAX, each a
-    `date` and a `text` of plain text, at most CLAIM_COMMENT_MAX characters."""
-    if not isinstance(comments, list) or len(comments) > CLAIM_COMMENTS_MAX:
-        return ["comments: a list of at most %d" % CLAIM_COMMENTS_MAX]
-    out = []
-    for n, note in enumerate(comments, 1):
-        if not isinstance(note, dict) or sorted(note) != ["date", "text"]:
-            out.append("comment %d: an object of date and text" % n)
-            continue
-        if not (isinstance(note["date"], str) and CLAIM_DATE_RE.match(note["date"])):
-            out.append("comment %d: date, YYYY-MM-DD" % n)
-        text = note["text"]
-        if not _claim_string(text) or len(text) > CLAIM_COMMENT_MAX:
-            out.append("comment %d: text, at most %d characters" % (n, CLAIM_COMMENT_MAX))
-        else:
-            out.extend("comment %d: %s" % (n, p) for p in _claim_text_problems("text", text))
     return out
 
 
@@ -646,8 +636,13 @@ def bank_submission_problems(size, count, today=0):
 # submit (claim), read (reading: a reading record, as in a readings file), corroborate (id;
 # "date" optional), contradict (id, says; "date" optional), review (id, agree; "date" optional),
 # dispute (id), new_edition (source: the source's title), demote (the weekly job; "date"
-# optional). `claims_reduce` never raises on a refused action: the bank is returned unchanged but
-# for the log.
+# optional), edit (id, fields: the new values of CLAIM_EDITABLE fields, a null fulltext_url
+# removing it; at: when; sign: true signs the edited claim at once, `signed` the date of `at`) and
+# comment (id, note, at), both a physician's of `clinicians` (issue #426). An edit keeps the
+# claim's id and puts its earlier version on its `history`; the edited claim must pass the entry
+# check; not signed, it reads as checked (withdrawn stays withdrawn), its earlier agreeing
+# readings no longer corroborate it, and it loses `signed`. `claims_reduce` never raises on a
+# refused action: the bank is returned unchanged but for the log.
 
 CLAIM_PRIVATE = (
     "by",
@@ -828,52 +823,61 @@ def claim_demote_due(record):
     return disagree >= CLAIM_DEMOTE_READERS and disagree > agree
 
 
-def _claims_edit(bank, c, action, clinicians):
-    """A physician's edit of a claim's statement, source, locator or links (issue #427, the
-    owner's decision of 2026-12-14): the claim keeps its id, the fields as they were go to its
-    `history`, and its readings stay recorded. With `sign` the edited claim is signed at once
-    (the demote rule then counts only the readings after it); without, it is checked again: its
-    readings and any signature were of the earlier text."""
-    who, date, edit = action.get("who"), action.get("date"), action.get("edit")
+def _claims_edit(bank, c, who, action, clinicians, points):
+    """A physician's edit of claim `c` (claims_reduce's `edit`)."""
     if who not in clinicians:
         return _bank_refuse(bank, "only a reviewing physician edits a claim.")
-    if c["standing"] == "withdrawn":
-        return _bank_refuse(bank, "%s is withdrawn; write a new claim." % c["id"])
-    if not isinstance(edit, dict) or not edit or set(edit) - set(CLAIM_EDITABLE):
-        return _bank_refuse(bank, "an edit changes only %s." % ", ".join(CLAIM_EDITABLE))
-    changed = {k: v for k, v in edit.items() if c.get(k) != v}
-    if not changed:
-        return _bank_refuse(bank, "the edit of %s changes nothing." % c["id"])
-    old = {k: copy.deepcopy(c[k]) for k in changed if k in c}
-    old["until"] = date
-    if c.get("signed"):
-        old["signed"] = c["signed"]
-    fields = {k: v for k, v in c.items() if k in CLAIM_FIELDS + CLAIM_OPTIONAL}
-    fields.update(changed, history=(list(c.get("history") or []) + [old])[-CLAIM_HISTORY_MAX:])
-    fields.pop("signed", None)
-    fields["standing"] = "checked" if c["standing"] != "lapsed" else "lapsed"
-    if not (isinstance(date, str) and CLAIM_DATE_RE.match(date)):
-        return _bank_refuse(bank, "an edit is dated, YYYY-MM-DD.")
-    why = claim_problems(fields)
-    if why:
-        return _bank_refuse(bank, "; ".join(why) + ". The claim is unchanged.")
-    patch = {k: fields[k] for k in changed}
-    patch.update(history=fields["history"], standing=fields["standing"], reread=False)
-    patch.update(dispute=None, demoted=False, signed_at=len(c["readings"]))
-    bank = _bank_put(bank, c["id"], **patch)
-    bank["claims"] = [
-        {k: v for k, v in x.items() if k != "signed"} if x["id"] == c["id"] else x
-        for x in bank["claims"]
-    ]
-    text = "%s edited %s (%s)" % (who, c["id"], ", ".join(sorted(changed)))
-    if action.get("sign") and fields["standing"] != "lapsed":
-        after = claims_reduce(
-            bank,
-            {"type": "review", "who": who, "id": c["id"], "agree": True, "date": date},
-            clinicians,
+    if c["standing"] == "lapsed":
+        return _bank_refuse(
+            bank, "%s has lapsed with its source; write a claim from the new edition." % c["id"]
         )
-        return _bank_done(after, [c["id"]], text + " and signed the edited claim.")
-    return _bank_done(bank, [c["id"]], text + ": checked again until it is read or signed.")
+    fields = action.get("fields")
+    at = action.get("at")
+    if not isinstance(fields, dict) or not fields or set(fields) - set(CLAIM_EDITABLE):
+        return _bank_refuse(bank, "an edit changes only %s." % ", ".join(CLAIM_EDITABLE))
+    if not (isinstance(at, str) and CLAIM_AT_RE.match(at)):
+        return _bank_refuse(bank, "an edit is dated: at, the date or ISO time.")
+    edited = {k: v for k, v in c.items() if k in CLAIM_FIELDS + CLAIM_OPTIONAL}
+    for k, v in fields.items():
+        if v is None and k == "fulltext_url":
+            edited.pop(k, None)
+        else:
+            edited[k] = copy.deepcopy(v)
+    sign = action.get("sign") is True
+    edited.pop("signed", None)
+    edited["standing"] = "signed" if sign else c["standing"]
+    if sign:
+        edited["signed"] = at[:10]
+    elif c["standing"] != "withdrawn":
+        edited["standing"] = "checked"
+    why = claim_problems(edited, points=points)
+    if why:
+        return _bank_refuse(bank, "; ".join(why) + ". The claim is as it was.")
+    before = {"at": at}
+    before.update({k: copy.deepcopy(c[k]) for k in CLAIM_EDITABLE if k in c})
+    record = {k: v for k, v in c.items() if k not in CLAIM_FIELDS + CLAIM_OPTIONAL}
+    record.update(edited)
+    record.update(
+        history=list(c.get("history") or []) + [before],
+        corroborated_by=[],
+        reread=False,
+        dispute=None if sign else c.get("dispute"),
+        demoted=False,
+        signed_at=len(c["readings"]),
+    )
+    claims = [record if x["id"] == c["id"] else x for x in bank["claims"]]
+    bank = {**bank, "claims": claims}
+    return _bank_done(
+        bank,
+        [c["id"]],
+        "%s edited %s (%s)%s."
+        % (
+            who,
+            c["id"],
+            ", ".join(sorted(fields)),
+            " and signed it" if sign else "; it reads as %s until signed" % edited["standing"],
+        ),
+    )
 
 
 def claims_reduce(bank, action, clinicians=(), points=None):
@@ -943,17 +947,16 @@ def claims_reduce(bank, action, clinicians=(), points=None):
         )
 
     if kind == "edit":
-        return _claims_edit(bank, c, action, clinicians)
+        return _claims_edit(bank, c, who, action, clinicians, points)
 
     if kind == "comment":
         if who not in clinicians:
             return _bank_refuse(bank, "only a reviewing physician comments on a claim.")
-        note = {"date": action.get("date"), "text": action.get("text")}
-        comments = list(c.get("comments") or []) + [note]
-        why = _claim_comments_problems(comments)
+        entry = {"at": action.get("at"), "note": action.get("note")}
+        why = _claim_history_problems({"comments": [entry]}, False)
         if why:
             return _bank_refuse(bank, "; ".join(why) + ".")
-        bank = _bank_put(bank, c["id"], comments=comments)
+        bank = _bank_put(bank, c["id"], comments=list(c.get("comments") or []) + [entry])
         return _bank_done(bank, [c["id"]], "%s commented on %s." % (who, c["id"]))
 
     if kind == "dispute":

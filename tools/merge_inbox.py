@@ -25,8 +25,8 @@ bank claim is counted by `claims_reduce` `read` (corroborated, contested, a sign
 and appended to its readings file, a round's second reading of a claim dropped. Then every
 signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
 signed on the date of `at`; withdraw → `review` not agreed; dispute → an open dispute, written as
-contested without a signature until it is signed again; edit → `edit` (`edit`, `sign`, `date`);
-comment → `comment` (`text`, `date`): the pages' contract, as the engine applies signed.json
+contested without a signature until it is signed again; edit → `edit` (`fields`, `sign`, `at`);
+comment → `comment` (`note`, `at`): the pages' contract, as the engine applies signed.json
 (#427). A comment is public by being a signature (a private one is a `private` document of the
 signing page, which the job never reads); the note of a sign, withdraw or dispute is not merged;
 nothing else of a signature document is read. Then check.py's check runs over the whole bank.
@@ -265,11 +265,12 @@ def _signature(bank, data, points, resolver, cache):
                 found = B.host_problems(name, fields[name], resolver, cache)
                 if found:
                     return bank, "edit of %s: %s" % (cid, "; ".join(found)), None
-        steps.append({"type": "edit", "edit": fields, "sign": data.get("sign") is True})
+        steps.append({"type": "edit", "fields": fields, "sign": data.get("sign") is True})
     elif action == "comment":
-        steps.append({"type": "comment", "text": note.strip()})
+        steps.append({"type": "comment", "note": note.strip()})
     for step in steps:
-        step.update(who=OWNER, id=record["id"], date=at[:10])
+        step.setdefault("at", at)
+        step.update(who=OWNER, id=record["id"])
         before = bank
         bank = check.claims_reduce(bank, step, clinicians=(OWNER,), points=points)
         if not bank["changed"]:
