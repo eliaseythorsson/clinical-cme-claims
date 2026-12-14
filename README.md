@@ -2,11 +2,13 @@
 
 The public claims bank of [clinical-cme](https://github.com/eliaseythorsson/clinical-cme): facts
 in our own words, each read on a named page and written for one decision point of the blueprint,
-which every learner's rounds read from and add to (ADR 0032 in clinical-cme).
+which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinical-cme).
 
 - `claims/<DOMAIN>/<sub-topic>.jsonl`: the claims, one file per sub-topic, one claim a line,
   each naming its decision point (`RHEUM-01b`, or `RHEUM-01b#2` for the sub-topic's second)
-- `FORMAT.md`: the claim format and the standings
+- `readings/<DOMAIN>/<sub-topic>.jsonl`: later rounds' readings of those claims against their
+  sources (agree or disagree), beside the claims (ADR 0033 in clinical-cme)
+- `FORMAT.md`: the claim and reading formats, the standings and a submission's guards
 - `check.py`: the check every bank file and every submission passes (Python 3.8+, standard
   library only); `python3 check.py`
 - `decision_points.txt`: the sub-topics the check knows, each with its number of decision
