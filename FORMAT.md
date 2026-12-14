@@ -120,6 +120,28 @@ refuses a claim whose host does not resolve or resolves to a private, loopback, 
 reserved address. `demote.py` runs the weekly demote rule over every signed claim with its
 readings. Both are standard library only; `tests/test_tools.py` holds their tests.
 
+## The weekly audit
+
+The weekly task checks a sample of the bank against its sources and lapses what a new edition
+replaced (`tools/audit.py`; it prints ids and counts only):
+
+    python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
+    python3 tools/audit.py lapse --successors FILE --date YYYY-MM-DD [--dry-run]
+
+`sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
+the same for the same bank, seed and date. It leaves out claims that are `withdrawn` or `lapsed`
+and claims with a reading dated in the last 8 weeks. FILE is a JSON list of `id`, `point`, `kind`,
+`source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
+are written as ordinary readings, and the usual rules raise or contest standings.
+
+`lapse` never guesses. FILE is a JSON list the session writes from the central guideline checks
+(a record with status `superseded`): `[{"tag": "<superseded tag>", "successor": "<new tag>"}]`.
+A claim whose `source.title` is the old tag (case and spacing ignored, nothing looser) and whose
+kind lapses with an edition (`recommendation`, `threshold`) becomes `lapsed`. A dose lapses only on
+a changed product text, so never here; trial results, mechanisms, test accuracy and epidemiology
+never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay as they are. No
+successor record, no lapse. `--dry-run` writes nothing.
+
 ## The check
 
     python3 check.py                       every bank file under claims/ and readings/
