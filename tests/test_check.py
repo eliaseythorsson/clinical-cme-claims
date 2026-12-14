@@ -209,3 +209,142 @@ class ThePrototypeClaims(unittest.TestCase):
             self.assertEqual(check.claim_problems(c, points=POINTS, submission=True), [], c["id"])
         accepted, found = check.read_bank_file(self.text, points=POINTS, submission=True)
         self.assertEqual((len(accepted), found), (46, []))
+
+
+# Issue eliaseythorsson/clinical-cme#421 (ADR 0033): readings beside the claims, the url guards
+# and a submission's guards.
+
+R1, R2 = "%016x" % 1, "%016x" % 2
+WRITER = "f" * 16
+
+
+def reading(cid="c1", rnd=R1, verdict="agree", **fields):
+    out = {"claim": cid, "point": "RHEUM-01b", "round": rnd, "date": "2026-12-14"}
+    out["verdict"] = verdict
+    if verdict == "disagree":
+        out["says"] = "The page gives 0.5 mg, not 1 mg."
+    out.update(fields)
+    return out
+
+
+class TheUrlGuards(unittest.TestCase):
+    def test_http_and_private_addresses_are_refused(self):
+        for url in (
+            "http://example.org/label",
+            "https://127.0.0.1/",
+            "https://10.1.2.3/",
+            "https://192.168.0.1/",
+            "https://169.254.169.254/latest",
+            "https://[::1]/",
+            "https://localhost/",
+            "https://nas.local/",
+            "https://2130706433/",
+            "https://example.org@10.0.0.1/",
+        ):
+            self.assertNotEqual(problems(url=url), [], url)
+            self.assertNotEqual(problems(fulltext_url=url), [], url)
+            self.assertNotEqual(problems(submission=True, url=url), [], url)
+
+    def test_a_public_https_address_and_an_open_full_text(self):
+        self.assertEqual(problems(url="https://doi.org/10.1136/x"), [])
+        self.assertEqual(problems(fulltext_url="https://europepmc.org/article/MED/1"), [])
+        self.assertEqual(problems(round=WRITER), [])
+        self.assertNotEqual(problems(round="anna"), [])
+
+    def test_a_submission_is_not_signed(self):
+        self.assertEqual(problems(standing="signed", signed="2026-12-14"), [])
+        found = problems(submission=True, signed="2026-12-14")
+        self.assertTrue(any("not signed" in p for p in found), found)
+
+
+class TheReadings(TheBank):
+    def write_text(self, rel, text):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim(round=WRITER), claim(id="c2")])
+
+    def test_good_readings_beside_their_claims(self):
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [reading(), reading(rnd=R2, verdict="disagree"), reading("c2", rnd=WRITER)],
+        )
+        roots = [os.path.join(self.root, f) for f in ("claims", "readings")]
+        self.assertEqual(self.run_check(roots), ([], 5))
+
+    def test_bad_readings_are_refused(self):
+        path = self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [
+                reading(),
+                reading(),
+                reading("c9"),
+                reading(rnd=WRITER),
+                reading(rnd="anna"),
+                reading(verdict="disagree", says=None),
+                reading(point="RENAL-02c"),
+            ],
+        )
+        found, count = self.run_check([path])
+        self.assertEqual(count, 1)
+        text = "\n".join(found)
+        for says in (
+            ":2: round %s reads claim c1 twice" % R1,
+            ":3: claim c9 is not in the bank file of RHEUM-01b",
+            ":4: the round that wrote claim c1 does not read it",
+            ":5: round: an anonymous hash",
+            ":6: says: what it read, as text",
+            ":7: point RENAL-02c in the file of RHEUM-01b",
+        ):
+            self.assertIn(says, text)
+
+    def test_readings_of_a_sub_topic_without_claims_and_in_the_wrong_place(self):
+        found, _ = self.run_check(
+            [self.write("readings/RENAL/RENAL-02c.jsonl", [reading(point="RENAL-02c")])]
+        )
+        self.assertIn("no claims file claims/RENAL/RENAL-02c.jsonl", found[0])
+        found, _ = self.run_check([self.write("readings/RENAL/RHEUM-01b.jsonl", [reading()])])
+        self.assertIn("belongs at readings/RHEUM/RHEUM-01b.jsonl", found[0])
+
+    def submit(self, claims=(), readings=(), today=0):
+        paths = [self.write("sub/claims.jsonl", list(claims))] if claims else []
+        rpaths = [self.write("sub/readings.jsonl", list(readings))] if readings else []
+        return check.check(
+            paths, submission=True, points=POINTS, root=self.root, readings=rpaths, today=today
+        )
+
+    def test_a_submission_of_claims_and_readings(self):
+        self.assertEqual(self.submit([claim(id="n1")], [reading(), reading("c2")]), ([], 3))
+        found, count = self.submit(readings=[reading("c9"), reading(rnd=WRITER)])
+        self.assertEqual(count, 0)
+        self.assertIn("claim c9 is not in the bank file of RHEUM-01b", found[0])
+        self.assertIn("the round that wrote claim c1 does not read it", found[1])
+
+    def test_300_a_day_per_submitter(self):
+        claims = [claim(id="n%d" % k) for k in range(100)]
+        self.assertEqual(self.submit(claims, today=200)[0], [])
+        found, count = self.submit(claims, [reading()], today=200)
+        self.assertEqual(count, 0)
+        self.assertIn("at most 300 a day", found[0])
+        self.assertTrue(found[0].startswith("submission refused"))
+
+    def test_a_submission_over_1_mb(self):
+        path = self.write_text("sub/big.jsonl", json.dumps(claim()) + "\n" + " " * 1000000)
+        found, count = check.check([path], submission=True, points=POINTS, root=self.root)
+        self.assertEqual(count, 0)
+        self.assertIn("1 MB", found[0])
+
+    def test_the_command_line_takes_readings_and_the_days_count(self):
+        rpath = self.write("sub/readings.jsonl", [reading()])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(check.main(["--submission", "--readings", rpath]), 1)  # not this root
+            ok = self.write("ok.jsonl", [claim(id="n1")])
+            self.assertEqual(check.main(["--submission", ok, "--submitted-today", "299"]), 0)
+            self.assertEqual(check.main(["--submission", ok, "--submitted-today", "300"]), 1)
+        self.assertIn("at most 300 a day", out.getvalue())

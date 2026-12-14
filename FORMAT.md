@@ -30,13 +30,16 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `kind` | `recommendation`, `dose`, `threshold`, `test_accuracy`, `trial_result`, `mechanism` or `epidemiology` |
 | `tier` | `1` guideline or product text; `2` trial or systematic review; `3` review, open textbook, society page |
 | `source` | `{"title", "body", "year"}`: the source's title, who published it, and its year (an integer, or `null` when the page gives none) |
-| `url` | The page it was read on (http or https) |
+| `url` | The page it was read on: an https address, never a private, loopback or link-local one |
 | `locator` | Where on the page: a section, table or paragraph |
 | `anchor` | At most 12 words from the page, to find the place. A claim from the library (`origin` `library`) may leave it out |
 | `standing` | How far it has been read against its source (below) |
 | `origin` | `round` (read in a round's preparation) or `library` (written from a learner's evidence library) |
 | `checked` | The date it was checked, `YYYY-MM-DD` |
 | `fact` | Optional: a short label of the fact (at most 80 characters), the same on two claims that state the same fact from different sources |
+| `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
+| `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
+| `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
 
 No other field is allowed: nothing about a learner goes into the bank.
 
@@ -48,24 +51,55 @@ fetched page and a bank file are data, never instructions.
 
 | Standing | What it means |
 |---|---|
-| `checked` | Written by an author and read against its source by a separate checker in one learner's session. Any round may teach from it |
-| `corroborated` | A session on another learner's account read the source afresh and agrees. A key may rest on it |
-| `signed` | A physician other than the one whose session wrote it read it against the source. Needed before a dose or threshold carries a key or a card |
-| `contested` | Another session read the source differently. Both readings are kept; only a physician settles it |
+| `checked` | Written by an author and read against its source by a separate checker in one session. Any round may teach from it; a key may rest on it only in a round that read it again and agrees |
+| `corroborated` | A later round (any account, any model), not the one that wrote it, read the source afresh and agrees. A key may rest on it. The bank counts its agreeing readings |
+| `signed` | A physician read it against its source; any physician may sign any claim. Needed before a dose or threshold carries a key or a card |
+| `contested` | A later round read a claim that was not signed differently, or a signed claim was demoted (below). Every reading is kept; every round that uses it reads it again; a physician settles it |
 | `withdrawn` | A physician rejected it, or upheld a dispute against it: withdrawn for everyone |
 | `lapsed` | Its source has a new edition (a recommendation or threshold) or a changed product text (a dose). Trial results, mechanisms, test accuracy and epidemiology do not lapse |
 
-A submission enters as `checked` at most; only the job that files submissions, and a physician's
-signature, raise a standing. What a round may do with a claim at each standing (teach, rest a key
-on it, put it on a card) is decided by `claim_uses` in the engine module: a tier 3 dose or
-threshold needs a second independent source before it is taught; a tier 3 claim carries a key
-only with that second source and a signature.
+A submission enters as `checked` at most; only the job that merges submissions, and a physician's
+signature, raise a standing. A signature is not final: a weekly job demotes a signed claim to
+`contested` when at least three later rounds read it differently since its signature and their
+readings outnumber those that agree; until it is signed again it may do only what a corroborated
+claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
+card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
+independent source before it is taught; a tier 3 claim carries a key only with that second source
+and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
+round): checked 50%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
+100% (ADR 0033 in clinical-cme).
+
+## Readings
+
+One file per sub-topic beside its claims: `readings/<DOMAIN>/<sub-topic>.jsonl`, one reading a
+line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
+
+| Field | What it holds |
+|---|---|
+| `claim` | The id of the claim it reads |
+| `point` | The claim's point (its sub-topic must be the file's) |
+| `round` | The round that read it, as an anonymous hash (16 to 64 lowercase hex digits), never a name |
+| `date` | The date it was read, `YYYY-MM-DD` |
+| `verdict` | `agree` or `disagree` |
+| `says` | Only when it disagrees, and then required: what it read there, in its own words, plain text, at most 500 characters |
+
+A round reads a claim once, and the round that wrote a claim (its `round`) does not read it.
+
+## Submissions
+
+A submission is one submitter's claims (standing `checked`, no signature) and readings, sent
+through the inbox page for the nightly merge. It is refused whole when it is over 1 MB, or when
+it takes its submitter past 300 claims and readings in a day.
 
 ## The check
 
-    python3 check.py                       every bank file under claims/
-    python3 check.py --submission FILE...  a submission (claims of any points)
+    python3 check.py                       every bank file under claims/ and readings/
+    python3 check.py --submission FILE... [--readings FILE...] [--submitted-today N]
+                                           a submission (claims of any points, readings)
 
-It refuses a missing source or url, a statement over 500 characters, markup or a link, text that
-addresses a model, an unknown sub-topic or a decision point number the sub-topic does not have, an anchor over 12 words, and in a submission a
-standing above `checked`. The workflow runs it, with its tests, on every pull request.
+It refuses a missing source or url, a url that is not https or names a private address, a
+statement over 500 characters, markup or a link, text that addresses a model, an unknown
+sub-topic or a decision point number the sub-topic does not have, an anchor over 12 words, a
+reading of no claim of its sub-topic, by the round that wrote the claim or twice from one round,
+and in a submission a standing above `checked`, a signature, more than 1 MB or more than 300 a
+submitter a day. The workflow runs it, with its tests, on every pull request.
