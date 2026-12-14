@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""tools/queue.py (clinical-cme#427): the claims waiting for a physician, most used first, with
+"""tools/build_queue.py (clinical-cme#427): the claims waiting for a physician, most used first, with
 every reading and nothing about a learner. Run: python3 -m unittest discover -s tests"""
 
-import importlib.util
 import json
 import os
 import shutil
@@ -11,12 +10,21 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# loaded by path under another name: `queue` is also a module of the standard library
-SPEC = importlib.util.spec_from_file_location(
-    "signing_queue", os.path.join(os.path.dirname(HERE), "tools", "queue.py")
-)
-signing_queue = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(signing_queue)
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import build_queue as signing_queue  # noqa: E402 -- tools/ is on the path above
+
+
+class NoStdlibShadow(unittest.TestCase):
+    """No module in tools/ takes a standard library module's name: with tools/ on the path it
+    would shadow it (tools/queue.py did, the standard library's queue)."""
+
+    @unittest.skipUnless(hasattr(sys, "stdlib_module_names"), "Python 3.10+ lists them")
+    def test_no_tool_named_like_a_standard_module(self):
+        names = {f[:-3] for f in os.listdir(os.path.join(ROOT, "tools")) if f.endswith(".py")}
+        self.assertEqual(sorted(names & set(sys.stdlib_module_names)), [])
+
 
 ROUND_A = "a" * 16
 ROUND_B = "b" * 16

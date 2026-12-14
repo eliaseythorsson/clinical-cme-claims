@@ -57,8 +57,8 @@ are and let `tools/merge_inbox.py` decide.
     `state/merged` (`set`, `ifVersion` the version of step 2 when it existed) to `{"last":
     RUN_AT, "merged_ids": <the old ids, then every path in summary.json's "submissions">}`,
     keeping only the last 2000 ids.
-12. Republish the signing page's queue: `git pull` on main, then, if `tools/queue.py` exists,
-    `python3 tools/queue.py --merged-through <RUN_AT> > ../queue.json` and publish it to the
+12. Republish the signing page's queue: `git pull` on main, then, if `tools/build_queue.py` exists,
+    `python3 tools/build_queue.py --merged-through <RUN_AT> > ../queue.json` and publish it to the
     signing page with `publish_files` (patch mode, the file as `data/queue.json` only, base
     version from `get_artifact`).
 13. Stop. Report in three lines: submissions and signatures read, merged (claims, readings,
