@@ -131,6 +131,7 @@ CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"]+$")
 CLAIM_ROUND_RE = re.compile(r"^[0-9a-f]{16,64}$")  # an anonymous hash, never a name
 CLAIM_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 CLAIM_PRIVATE_HOSTS = ("localhost", "local", "internal", "intranet", "lan", "home", "arpa", "test")
+CLAIM_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # an IPv4 address in its last 32 bits
 CLAIM_MARKUP_RE = re.compile(
     r"<\s*/?\s*[A-Za-z!?][^<>]*>"  # an HTML tag or comment
     r"|&(?:[A-Za-z]+|#[0-9]+);"  # an HTML entity
@@ -182,6 +183,11 @@ def claim_url_problems(name, url):
     except ValueError:
         address = None
     if address is not None:
+        if address.version == 6:  # an IPv4 address carried in IPv6 is judged as itself
+            embedded = address.ipv4_mapped or address.sixtofour
+            if embedded is None and address in CLAIM_NAT64:
+                embedded = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+            address = embedded or address
         if not address.is_global or address.is_multicast:
             return ["%s: a private, loopback or link-local address is not a source" % name]
         return []
