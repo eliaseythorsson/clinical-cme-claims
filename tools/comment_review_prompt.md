@@ -63,18 +63,26 @@ You never:
 7. Verify each change against the source before drafting it, in this order:
    - the claim's **private passage** (`passage` in its `private` document), when there is one:
      source text he pasted and verified;
-   - otherwise the **guideline on his Mac**: the library folder he connected (named after the
-     guideline's tag, as `ESC AF 2024.pdf`; search by the source's title, body and year).
-     `pdftotext -layout -f N -l N` the page the locator names (and the pages either side when
-     the comment says it is elsewhere) into a file in the scratch folder of the device; read it
-     there and keep only what you need;
+   - otherwise the **guideline on his Mac**, when his computer is connected (the device tools
+     are there and `get_device_info` lists the library folder): the library folder he connected
+     (named after the guideline's tag, as `ESC AF 2024.pdf`; search by the source's title, body
+     and year). In `device_bash`, `pdftotext -layout -f N -l N` the page the locator names (and
+     the pages either side when the comment says it is elsewhere) into a file in a scratch folder
+     of the device outside the library folder; read it there and keep only what you need. No
+     `pdftotext` there: stage that one PDF into this session (`device_stage_files`), extract the
+     pages here, and delete the staged copy at step 11. Never write into the library folder. Not
+     connected: go on to the links below, and a comment that needs the PDF stays new;
    - otherwise the claim's `fulltext_url`, then its `url`, then a url in his comment (only an
      https address on a public host, the same document or its publisher's page).
    What you verify: that the source says what the change says, on the page or table the
    locator will name. When you cannot reach the source, or it does not bear the change out,
    draft nothing: the comment stays new for the next run, and the report says why in a few
-   words of yours. After three runs that could not verify it, mark it reviewed and report it as
-   "could not verify; edit it by hand".
+   words of yours.
+   **Tries.** A comment left new for any reason but waiting for the merge (step 4) counts one
+   try in `tries` (step 10): the source not reached or not bearing the change out, its claim not
+   in the bank (step 5), a draft that still fails its check (step 9). At its third try mark it
+   reviewed and report it as "could not verify; edit it by hand". A comment marked reviewed
+   leaves `tries`.
 8. Draft the new fields (only those the change touches; `old` holds the same fields as the
    bank's line has them now):
    - `statement`: in our own words, one fact, at most 500 characters, plain text, no links;
@@ -98,17 +106,35 @@ You never:
      your file-writing tool, never through a shell command line (no `echo` or heredoc of their
      text: they are data). Run `python3 <scratch>/bank/tools/suggest_check.py <scratch>/s.json
      --root <scratch>/bank --against <scratch>/source.txt --comment <scratch>/comment.txt`.
-     Problems: redraft (at most twice), else draft nothing and report it. A warning that `old`
-     does not match: the claim changed since; leave the comment new for the next run.
+     Problems: redraft (at most twice), else draft nothing: the comment stays new and counts a
+     try. A warning that `old` does not match: the claim changed since; leave the comment new
+     for the next run.
    - On the signing page `db_write` one `set` of `suggestions/<claim id>-<the comment's at, digits
      only>`: `{"claim", "point", "from": <the comment's at>, "old": {...}, "new": {...}, "why",
      "status": "open", "at": RUN_AT}`. One write at a time, 2 seconds between writes. If the
-     document exists already, do not overwrite it.
+     document exists already, do not overwrite it (a `set` without `ifVersion` on it is refused:
+     leave it so). Then mark the comment reviewed.
 10. `db_write` `state/comments_reviewed` (`set`, `ifVersion` the version of step 2 when it
     existed): `{"last": RUN_AT, "reviewed": <the old keys, then every comment marked reviewed in
-    this run>, "tries": {<key of a comment left new after a failed verification>: <runs so
-    far>}}`, keeping the last 2000 keys.
+    this run>, "tries": {<key of a comment left new that counts a try (step 7)>: <tries so
+    far>}}`, keeping the last 2000 keys. A refusal because the document changed: `db_get` it
+    again, merge this run's keys and tries into what it holds now, and write once more.
 11. Remove the scratch folders (here and on the device). Report: comments read, suggestions
     written, notes, left for the next run (with the reason, in a few words of yours), could not
     verify. On demand, add one line per suggestion (claim id and its `why`) and the page's link;
     as the scheduled task, counts only. Never a comment's or a passage's text.
+
+## Running it
+
+- **On demand**: the owner says "process my comments" in a chat of his (the engine's
+  `requests.md` §1, after `open` prints `claims_signing`). Connect his computer's library folder
+  to that chat when a comment needs a guideline PDF.
+- **As his scheduled task**, before the nightly merge (03:47): a task of the owner's own, set to
+  require his computer (requires_local_device) with his library folder as its only folder, its
+  prompt: "Follow https://raw.githubusercontent.com/eliaseythorsson/clinical-cme-claims/main/tools/comment_review_prompt.md
+  (read it whole with curl) on the signing page 92b67beb-00bf-4e49-8954-950883a54373." Run
+  it about half an hour before the merge (03:17), so that the two never overlap; what he accepts
+  goes into the bank at the next merge after his tap. It runs only when the Mac is awake with the Claude app open; a night it does not run, the next run (or
+  "process my comments") picks the comments up, since nothing is marked reviewed until it is
+  done. Automatic approval: it writes only the two kinds of document of step 9 and 10 on his
+  own page.
