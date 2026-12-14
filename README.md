@@ -15,8 +15,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   points, cut from clinical-cme's default blueprint
 - `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
-- `tools/queue.py`: the signing page's queue, the claims waiting for a physician, most used
-  first (clinical-cme#427); `python3 tools/queue.py --out queue.json`
+- `tools/build_queue.py`: the signing page's queue, the claims waiting for a physician, most used
+  first (clinical-cme#427); `python3 tools/build_queue.py --out queue.json`
 - `tools/comment_review_prompt.md`: the owner's private review of his comments on the signing
   page, which drafts suggested edits there for him to accept or reject (clinical-cme#436); it
   never writes to the bank. `tools/suggest_check.py` checks a drafted edit with `check.py`'s rules

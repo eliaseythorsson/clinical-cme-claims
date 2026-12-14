@@ -15,7 +15,7 @@ without one by the number of readings of the claim (every reading is a round tha
 contested before the rest, then doses before thresholds before the rest, then by point and id.
 `ranked_by` in the file says which count ranked it.
 
-    python3 tools/queue.py [--root DIR] [--usage FILE] [--merged-through ISO] [--out FILE]
+    python3 tools/build_queue.py [--root DIR] [--usage FILE] [--merged-through ISO] [--out FILE]
 
 `--merged-through`: the time of the last nightly merge (the inbox page's `state/merged.last`);
 the page shows the signatures written after it as not yet merged. Standard library only."""
