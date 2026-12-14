@@ -24,7 +24,7 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   first (clinical-cme#427); `python3 tools/build_queue.py --out queue.json`
 - `tools/comment_review_prompt.md`: the owner's private review of his comments on the signing
   page, which drafts suggested edits there for him to accept or reject (clinical-cme#436); it
-  never writes to the bank. `tools/suggest_check.py` checks a drafted edit with `check.py`'s rules
+  never writes to the bank; it reads guideline text from the private `cme-library` and runs as a step of the weekly claims task (clinical-cme#459). `tools/suggest_check.py` checks a drafted edit with `check.py`'s rules
   and the eight-word test against the source and the comment
 - `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`
 
