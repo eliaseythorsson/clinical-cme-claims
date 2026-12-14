@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""The nightly merge of the claims inbox into the bank (eliaseythorsson/clinical-cme#426, ADR
+0033). Standard library only, Python 3.8+.
+
+    python3 tools/merge_inbox.py DUMP.json [--refusals OUT.json] [--today YYYY-MM-DD]
+                                 [--no-resolve]
+
+DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
+
+    {"submissions": [{"path": "inbox/<submitter>/submissions/<id>", "data": {round, created,
+                      claims, readings, engine}}, ...],
+     "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at,
+                      public}}, ...]}
+
+Every submission, oldest `created` first: refused whole when it is not of the format's shape,
+over 1 MB, or past 300 claims and readings from its submitter on its day (counted over the dump);
+each claim then enters with standing checked, `round` set from the submission's (the entry check
+in submission mode, and the resolved-address check of its url and full-text url: DNS here, never
+in check.py; a host that resolves to no address, or to a private, loopback, link-local or
+reserved one, refuses the claim); a claim already in the bank is passed over; each reading of a
+bank claim is counted by `claims_reduce` `read` (corroborated, contested, a signed claim marked)
+and appended to its readings file, a round's second reading of a claim dropped. Then every
+signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
+signed on the date of `at`; withdraw → `review` not agreed; dispute → an open dispute, written as
+contested without a signature until it is signed again; edit → `edit` (with `sign`); comment →
+`comment`. A note is merged as a comment only when the signature is marked `"public": true`;
+nothing else of a signature document is read (a private comment, a source passage or any other
+field never reaches the bank). Then check.py's check runs over the whole bank.
+
+Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
+one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
+signatures handled, check problems). Exit 0 when the bank checks clean, 1 when it does not (open
+no pull request then), 2 on a usage error."""
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import bank as B  # noqa: E402 -- tools/bank.py, beside this file
+from bank import check  # noqa: E402
+
+OWNER = "owner"
+SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine")
+SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at", "public")
+ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
+REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
+
+
+def now():
+    return (
+        dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    )
+
+
+def _shape(data):
+    """Why a submission's document is not of the inbox's shape, or None."""
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    extra = sorted(set(data) - set(SUBMISSION_FIELDS))
+    if extra:
+        return "fields not in the inbox's format: %s" % ", ".join(extra)
+    if not isinstance(data.get("claims", []), list) or not isinstance(
+        data.get("readings", []), list
+    ):
+        return "claims and readings are lists"
+    rnd = data.get("round")
+    if rnd is not None and not (isinstance(rnd, str) and check.CLAIM_ROUND_RE.match(rnd)):
+        return "round: an anonymous hash, 16 to 64 hex digits, or null"
+    if not (isinstance(data.get("created"), str) and check.CLAIM_AT_RE.match(data["created"])):
+        return "created: an ISO time"
+    return None
+
+
+def _submitter(path):
+    parts = str(path).split("/")
+    return (
+        parts[1] if len(parts) == 4 and parts[0] == "inbox" and parts[2] == "submissions" else None
+    )
+
+
+def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
+    """Merge `dump` into the bank under `root`. Returns (summary, refusals)."""
+    at = at or now()
+    points = check.load_points() if points is None else points
+    bank, order, _ = B.read_bank(root, points)
+    refusals, touched, new_readings, cache = [], set(), [], {}
+    out = {
+        "submissions": [],
+        "signatures": [],
+        "claims": 0,
+        "readings": 0,
+        "passed_over": 0,
+        "dropped_readings": 0,
+        "signed": 0,
+        "refused": 0,
+    }
+
+    def refuse(where, reason):
+        refusals.append({"submission": where, "reason": reason[:300], "at": at})
+
+    subs = [s for s in dump.get("submissions") or [] if isinstance(s, dict)]
+    subs.sort(key=lambda s: str((s.get("data") or {}).get("created", "")))
+    day_counts = {}
+    for sub in subs:
+        path, data = str(sub.get("path")), sub.get("data")
+        out["submissions"].append(path)
+        who = _submitter(path)
+        why = "not a submission's path" if who is None else _shape(data)
+        if why:
+            refuse(path, "refused whole: " + why)
+            continue
+        claims, readings = data.get("claims") or [], data.get("readings") or []
+        size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        day = (who, data["created"][:10])
+        refused = check.bank_submission_problems(
+            size, len(claims) + len(readings), today=day_counts.get(day, 0)
+        )
+        if refused:
+            refuse(path, "refused whole: " + "; ".join(refused))
+            continue
+        day_counts[day] = day_counts.get(day, 0) + len(claims) + len(readings)
+        reasons, rnd = [], data.get("round")
+        for claim in claims:
+            if isinstance(claim, dict) and rnd and "round" not in claim:
+                claim = dict(claim, round=rnd)
+            cid = claim.get("id") if isinstance(claim, dict) else None
+            found = check.claim_problems(claim, points=points, submission=True)
+            if not found:
+                found = B.claim_hosts_problems(claim, resolver, cache)
+            if found:
+                reasons.append("claim %s: %s" % (cid, "; ".join(found)))
+                continue
+            if B.find(bank, cid) is not None:
+                out["passed_over"] += 1
+                continue
+            bank = check.claims_reduce(
+                bank, {"type": "submit", "who": rnd, "claim": claim}, points=points
+            )
+            if bank["changed"]:
+                out["claims"] += 1
+                touched.add(check.claim_subtopic(claim["point"]))
+            else:
+                reasons.append("claim %s: %s" % (cid, bank["log"][0]["text"]))
+        for reading in readings:
+            found = check.claim_reading_problems(reading, points=points)
+            if not found and rnd and reading.get("round") != rnd:
+                found = ["round: not the submission's round"]
+            record = None
+            if not found:
+                record = B.find(bank, reading["claim"], reading["point"])
+                if record is None:
+                    found = [
+                        "claim %s is not in the bank file of %s"
+                        % (reading["claim"], check.claim_subtopic(reading["point"]))
+                    ]
+                else:
+                    found = check.claim_reading_problems(reading, claim=record)
+            cid = reading.get("claim") if isinstance(reading, dict) else None
+            if found:
+                reasons.append("reading of %s: %s" % (cid, "; ".join(found)))
+                continue
+            if any(x["who"] == reading["round"] for x in record["readings"]) or any(
+                r["round"] == reading["round"] and r["claim"] == cid for r in new_readings
+            ):
+                out["dropped_readings"] += 1  # a round's second reading of a claim
+                continue
+            bank = check.claims_reduce(bank, {"type": "read", "reading": reading}, points=points)
+            if not bank["changed"]:
+                reasons.append("reading of %s: %s" % (cid, bank["log"][0]["text"]))
+                continue
+            out["readings"] += 1
+            new_readings.append(json.loads(check.claim_reading_line(reading)))
+            touched.add(check.claim_subtopic(reading["point"]))
+        for reason in reasons[:REASONS_MAX]:
+            refuse(path, reason)
+        if len(reasons) > REASONS_MAX:
+            refuse(path, "and %d more refused" % (len(reasons) - REASONS_MAX))
+
+    sigs = [s for s in dump.get("signatures") or [] if isinstance(s, dict)]
+    sigs.sort(key=lambda s: str((s.get("data") or {}).get("at", "")))
+    for sig in sigs:
+        where = "signatures/%s" % sig.get("id")
+        out["signatures"].append(where)
+        raw = sig.get("data") if isinstance(sig.get("data"), dict) else {}
+        data = {k: raw[k] for k in SIGNATURE_FIELDS if k in raw}  # nothing else is read
+        bank, why, sub = _signature(bank, data, points, resolver, cache)
+        if why:
+            refuse(where, why)
+            continue
+        if sub:
+            out["signed"] += 1
+            touched.add(sub)
+
+    written = B.write_bank(bank, order, touched, new_readings, root)
+    problems, _ = check.check(
+        [
+            p
+            for p in (
+                os.path.join(root, check.BANK_FOLDER),
+                os.path.join(root, check.BANK_READINGS_FOLDER),
+            )
+            if os.path.isdir(p)
+        ],
+        points=points,
+        root=root,
+    )
+    out.update(written=written, problems=problems, refused=len(refusals))
+    return out, refusals
+
+
+def _signature(bank, data, points, resolver, cache):
+    """(bank, why refused or None, sub-topic) after one signature."""
+    action, cid, point, at = (
+        data.get("action"),
+        data.get("claim"),
+        data.get("point"),
+        data.get("at"),
+    )
+    if action not in ACTIONS:
+        return bank, "signature: action one of %s" % ", ".join(ACTIONS), None
+    if not (isinstance(at, str) and check.CLAIM_AT_RE.match(at)):
+        return bank, "signature: at, an ISO time", None
+    if not (isinstance(point, str) and check.CLAIM_POINT_RE.match(point)):
+        return bank, "signature: point, the claim's point", None
+    record = B.find(bank, cid, point)
+    if record is None:
+        return bank, "signature: no claim %s in the bank file of %s" % (cid, point), None
+    sub = check.claim_subtopic(point)
+    note = data.get("note") if data.get("public") is True else None  # private notes stay private
+    steps = []
+    if action == "sign":
+        steps.append({"type": "review", "agree": True, "date": at[:10]})
+    elif action == "withdraw":
+        steps.append({"type": "review", "agree": False, "date": at[:10]})
+    elif action == "dispute":
+        if not record.get("dispute"):
+            steps.append({"type": "dispute"})
+    elif action == "edit":
+        fields = data.get("edit") if isinstance(data.get("edit"), dict) else {}
+        fields = {k: fields[k] for k in check.CLAIM_EDITABLE if k in fields}
+        for name in ("url", "fulltext_url"):
+            if fields.get(name) is not None:
+                found = B.host_problems(name, fields[name], resolver, cache)
+                if found:
+                    return bank, "edit of %s: %s" % (cid, "; ".join(found)), None
+        steps.append({"type": "edit", "fields": fields, "sign": data.get("sign") is True, "at": at})
+    elif action == "comment" and note is None:
+        return bank, None, None  # a private comment: nothing goes to the bank
+    if note is not None:
+        steps.append({"type": "comment", "note": note, "at": at})
+    for step in steps:
+        step.update(who=OWNER, id=record["id"])
+        before = bank
+        bank = check.claims_reduce(bank, step, clinicians=(OWNER,), points=points)
+        if not bank["changed"]:
+            return before, "signature of %s: %s" % (cid, bank["log"][0]["text"]), None
+    return bank, None, sub
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Merge the claims inbox into the bank.")
+    parser.add_argument("dump", help="the inbox's new submissions and signatures, as JSON")
+    parser.add_argument("--refusals", help="write the refusals here, as a JSON list")
+    parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--no-resolve", action="store_true", help="skip the DNS check (tests only, never the job)"
+    )
+    args = parser.parse_args(argv)
+    try:
+        with open(args.dump, encoding="utf-8") as fh:
+            dump = json.load(fh)
+    except (OSError, ValueError) as e:
+        parser.error("cannot read %s: %s" % (args.dump, e))
+    if not isinstance(dump, dict):
+        parser.error("the dump is a JSON object with submissions and signatures")
+    resolver = (lambda host: ["93.184.216.34"]) if args.no_resolve else B.resolve
+    out, refusals = merge(dump, root=args.root, resolver=resolver)
+    if args.refusals:
+        with open(args.refusals, "w", encoding="utf-8") as fh:
+            json.dump(refusals, fh, ensure_ascii=False, indent=1)
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 1 if out["problems"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

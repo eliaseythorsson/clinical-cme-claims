@@ -21,7 +21,7 @@ MODULE = os.path.join(SKILL, "scripts", "cme_engine", "claims_format.py")
 BEGIN = "# ==== COPY from clinical-cme cme_engine/claims_format.py: begin ====\n"
 END = "# ==== COPY from clinical-cme cme_engine/claims_format.py: end ===="
 FIRST = "# ---------------------------------------------------------------- a claim's fields"
-AFTER = "# ---------------------------------------------------------------- standing"
+AFTER = "# ---------------------------------------------------------------- what a round may do"
 
 
 def read(path):
