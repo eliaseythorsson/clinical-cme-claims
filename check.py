@@ -128,10 +128,29 @@ CLAIM_LAPSES = {
 # so a mislabel by any writer (the passage pass, a round's author) cannot key a figure unsigned.
 # A figure is a number that is not part of a name (P2Y12, NG12, PCV20), an edition's year, a
 # section, a grade, a share of a population or a count, or a spelled-out duration or interval.
-# On the bank of 2026-12-15 (3,394 claims) it finds a figure in 95% of dose and of threshold
-# claims and flags 48 claims of the other kinds; trial_result and test_accuracy are never flagged.
+# A number from 1900 to 2099 is an edition's year only beside a name (#557): after one (`WS 2023`,
+# `the Widget Society 2023`, `in March 2019`, `guideline 2024`) or, after `the`, `a`, `its`, `own`
+# or a bracket, before one (`the 2021 WS guideline`, `a 2025 systematic review`); and never when
+# a unit or a quantity word follows it (`2000 units`, `2000 per microlitre`). Any other such
+# number is a figure: `a dose of 2000`, `above 2000`. A name is a word with a capital letter
+# after its first letter, a capitalised word inside a sentence, or a word of CLAIM_YEAR_WORD; a
+# capital that only opens a sentence, or one letter alone (vitamin D), is not one.
+# On the bank at 88e93fa (2026-12-15, 3,394 claims) it finds a figure in 95% of dose and of
+# threshold claims and flags 42 claims of the other kinds; trial_result and test_accuracy are
+# never flagged.
 CLAIM_FIGURE_UNIT = (
-    r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|mmHg|bpm|cm|mm|m)\b"
+    r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|[Uu]nits?|mmHg|bpm|cm|mm|m)\b"
+)
+# after a number from 1900 to 2099, what makes it a quantity whatever stands before it
+CLAIM_QUANTITY_NEXT = (
+    r"(?:" + CLAIM_FIGURE_UNIT + r"|[/%×]|(?:per|x|daily|international\s+units?|micro\w+"
+    r"|milli\w+|nano\w+|grams?|litres?|liters?|cells?|copies|doses?|tablets?|capsules?|kcal"
+    r"|calories?|or\s+(?:more|less|fewer|above|below|higher|lower|greater))\b)"
+)
+CLAIM_YEAR = r"(?:19|20)\d\d\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
+CLAIM_YEAR_WORD = (
+    r"(?:guidelines?|consensus|statement|update|standards|position|global|international"
+    r"|systematic)\b"
 )
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
 CLAIM_FIGURE_SHARE = (
@@ -141,7 +160,17 @@ CLAIM_FIGURE_SHARE = (
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
-    re.compile(r"\b(?:19|20)\d\d\b(?!\s*" + CLAIM_FIGURE_UNIT + r")"),  # an edition's year
+    re.compile(  # an edition's year after a name: WS 2023, Widget Society 2023, guideline 2024
+        r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b" + CLAIM_YEAR_WORD + r")"
+        r"\s+" + CLAIM_YEAR
+    ),
+    re.compile(  # an edition's year before a name: the 2021 WS guideline, (2020 European ...
+        r"(?:\b(?:[Tt]he|[Aa]n?|[Ii]ts|[Tt]heir|own)\s+|\(\s*)"
+        + CLAIM_YEAR
+        + r"(?=\s+(?:[A-Z]\w|"
+        + CLAIM_YEAR_WORD
+        + r"))"
+    ),
     re.compile(r"\b\d+(?:\.\d+){2,}\b"),  # a section, 1.7.4
     re.compile(r"\(\s*\d\s*,\s*[A-D]\s*\)|\(\s*[IVX]+\s*,\s*\d\s*\)"),  # a grade, (1, C), (III, 1)
     re.compile(
@@ -161,8 +190,9 @@ CLAIM_NOT_FIGURE = [
     ),
 ]
 CLAIM_WORD_NUM = (
-    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|twenty|thirty"
-    r"|forty|forty-eight|seventy-two|a few|several)"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
+    r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty"
+    r"|ninety|forty-eight|seventy-two|a few|several)"
 )
 CLAIM_SPELLED_FIGURE = re.compile(
     r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b"
