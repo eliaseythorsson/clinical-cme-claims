@@ -279,6 +279,183 @@ class Titles(Bank):
         self.assertIsNone(key("not a url"))
 
 
+class Checksums(Bank):
+    """A submission's checksum (clinical-cme#498, after #505): the document reaches the inbox by
+    being retyped into a tool call, so the merge refuses one that did not arrive as written."""
+
+    # the same vector and digest are in clinical-cme's tests (tests/test_claims_submit.py): the
+    # two implementations are held to one answer without importing each other
+    VECTOR = {
+        "round": "ab" * 8,
+        "created": "2026-12-16T08:00:00Z",
+        "claims": [
+            {
+                "id": "rnd-0123456789abcdef",
+                "point": "RHEUM-01b#1",
+                "statement": "Widgets are tuned once a week \u2014 by hand.",
+                "tier": 1,
+                "source": {"title": "Widget handbook", "body": "Widget society", "year": 2025},
+            }
+        ],
+        "readings": [{"claim": "lib-1-0000000000000001", "verdict": "agree"}],
+        "engine": "8.13.0",
+    }
+    VECTOR_SUM = "sha256:669b3f6425e3075d05c9741b3cfab6804a919a4d4fa96183001d0f4c7a00e279"
+
+    def summed(self, n, rnd, engine="8.14.0", **parts):
+        """A submission as an engine that writes checksums sends it."""
+        sub = submission(n, rnd, **parts)
+        sub["data"]["engine"] = engine
+        sub["data"]["checksum"] = B.submission_checksum(sub["data"])
+        return sub
+
+    def whole(self, refusals):
+        return {r["submission"]: r["reason"] for r in refusals if "refused whole" in r["reason"]}
+
+    def test_the_checksum_of_the_shared_vector(self):
+        self.assertEqual(B.submission_checksum(self.VECTOR), self.VECTOR_SUM)
+        # key order, layout and the checksum field itself are not part of what is summed
+        again = json.loads(json.dumps(self.VECTOR, sort_keys=True, indent=3))
+        again["checksum"] = "sha256:" + "0" * 64
+        self.assertEqual(B.submission_checksum(again), self.VECTOR_SUM)
+        # a field the page's database dropped for being null or empty reads as null or empty
+        none = dict(self.VECTOR, round=None, readings=[])
+        dropped = {k: v for k, v in none.items() if k not in ("round", "readings")}
+        self.assertEqual(B.submission_checksum(dropped), B.submission_checksum(none))
+
+    def test_a_submission_that_matches_its_checksum_is_merged(self):
+        sub = self.summed(1, R1, claims=[claim("n1")], readings=[reading("b1", R1)])
+        out, refusals = self.merge([sub])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (1, 1, 0))
+        self.assertIn("n1", self.claims())
+
+    def test_one_changed_character_refuses_the_whole_submission(self):
+        """The slip #505 describes, in each place it can happen: nothing of the submission is
+        filed, not even the lines that arrived whole."""
+
+        def statement(d):
+            d["claims"][1]["statement"] = d["claims"][1]["statement"].replace("week", "weak")
+
+        def anchor(d):
+            d["claims"][0]["anchor"] = d["claims"][0]["anchor"][:-1]
+
+        def year(d):
+            d["claims"][0]["source"]["year"] = 2024
+
+        def url(d):
+            d["claims"][0]["url"] = d["claims"][0]["url"] + "x"
+
+        def dropped_line(d):
+            d["claims"].pop()
+
+        def verdict(d):
+            d["readings"][0] = reading("b2", R1, "disagree")
+
+        def says(d):
+            d["readings"][1]["says"] = d["readings"][1]["says"].replace("month", "mouth")
+
+        def created(d):
+            d["created"] = "2026-12-14T20:00:01Z"
+
+        def the_sum(d):
+            d["checksum"] = d["checksum"][:-1] + ("0" if d["checksum"][-1] != "0" else "1")
+
+        slips = (statement, anchor, year, url, dropped_line, verdict, says, created, the_sum)
+        for n, slip in enumerate(slips):
+            with self.subTest(slip=slip.__name__):
+                sub = self.summed(
+                    n,
+                    R1,
+                    claims=[claim("n1"), claim("n2")],
+                    readings=[reading("b2", R1), reading("b1", R1, "disagree")],
+                )
+                slip(sub["data"])
+                out, refusals = self.merge([sub])
+                self.assertIn("checksum", self.whole(refusals)[sub["path"]])
+                self.assertEqual(len(refusals), 1)
+                self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (0, 0, 0))
+                self.assertEqual(list(self.claims()), ["b1", "b2"])
+                self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [])
+                self.assertEqual(out["written"], [])
+                self.assertEqual(out["submissions"], [sub["path"]])  # handled: not read again
+
+    def test_a_refused_submission_does_not_count_towards_its_submitters_day(self):
+        bad = self.summed(1, R1, claims=[claim("x%d" % i) for i in range(200)])
+        bad["data"]["claims"][0]["locator"] = "Section 3"
+        good = self.summed(2, R2, claims=[claim("g%d" % i) for i in range(200)])
+        out, refusals = self.merge([bad, good])
+        self.assertEqual(out["claims"], 200)
+        self.assertEqual(list(self.whole(refusals)), [bad["path"]])
+
+    def test_without_a_checksum_only_an_engine_that_wrote_none_is_taken_and_counted(self):
+        """Engines up to 8.13.0 wrote no checksum (one such submission waited in the inbox when
+        this was built): theirs is merged as before and counted `unchecked`. From any later
+        engine, or none, a missing checksum is the slip itself."""
+        legacy = submission(1, R1, readings=[reading("b1", R1)])
+        self.assertEqual(legacy["data"]["engine"], "8.13.0")
+        older = submission(2, R2, readings=[reading("b2", R2)])
+        older["data"]["engine"] = "8.9.2"
+        out, refusals = self.merge([legacy, older])
+        self.assertEqual(refusals, [])
+        self.assertEqual((out["readings"], out["unchecked"]), (2, 2))
+        for n, engine in enumerate(["8.13.1", "8.14.0", "9.0.0", "10.0", "", "8.13", "v8.13.0", 8]):
+            with self.subTest(engine=engine):
+                sub = submission(10 + n, R3, readings=[reading("b2", R3)])
+                sub["data"]["engine"] = engine
+                out, refusals = self.merge([sub])
+                self.assertIn("checksum", self.whole(refusals)[sub["path"]])
+                self.assertEqual((out["readings"], out["unchecked"]), (0, 0))
+        sub = submission(30, R4, readings=[reading("b2", R4)])
+        del sub["data"]["engine"]
+        out, refusals = self.merge([sub])
+        self.assertIn("checksum", self.whole(refusals)[sub["path"]])
+
+    def test_an_old_engine_that_sends_a_checksum_is_held_to_it(self):
+        sub = self.summed(1, R1, engine="8.13.0", readings=[reading("b1", R1)])
+        out, refusals = self.merge([sub])
+        self.assertEqual((refusals, out["readings"], out["unchecked"]), ([], 1, 0))
+        sub = self.summed(2, R2, engine="8.13.0", readings=[reading("b2", R2)])
+        sub["data"]["readings"][0]["date"] = "2026-12-13"
+        out, refusals = self.merge([sub])
+        self.assertIn("checksum", self.whole(refusals)[sub["path"]])
+
+    def test_a_checksum_that_is_not_one_is_refused(self):
+        for n, value in enumerate([None, "", 7, "sha256:abc", "md5:" + "0" * 32, ["x"]]):
+            with self.subTest(value=value):
+                sub = self.summed(n, R1, readings=[reading("b1", R1)])
+                sub["data"]["checksum"] = value
+                out, refusals = self.merge([sub])
+                self.assertIn("checksum", self.whole(refusals)[sub["path"]])
+                self.assertEqual(out["readings"], 0)
+
+    def test_the_title_door_takes_a_checked_submission(self):
+        """clinical-cme#498's comment, built in #67: a submitted claim of a document the bank
+        holds takes the bank's title. The checksum is verified on the document as it was sent,
+        before the title is changed, so the door still opens for a submission that carries one;
+        and a slip in the title itself is refused, never mended by the door."""
+        tag, doi = "ESC endocarditis 2023", "https://doi.org/10.1093/eurheartj/ehad193"
+        src = {"title": tag, "body": "ESC", "year": 2023}
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [claim("b1", round=WRITER), claim("b2"), claim("b3", url=doi, source=src)],
+        )
+        long = dict(src, title="2023 ESC Guidelines for the management of endocarditis")
+        page = "https://academic.oup.com/doi/full/10.1093/EURHEARTJ/ehad193/"
+        sub = self.summed(1, R1, claims=[claim("n1", url=page, source=long)])
+        out, refusals = self.merge([sub])
+        self.assertClean(out)
+        self.assertEqual((refusals, out["claims"], out["titled"]), ([], 1, 1))
+        self.assertEqual(self.claims()["n1"]["source"]["title"], tag)
+        slipped = self.summed(2, R2, claims=[claim("n2", url=page, source=long)])
+        slipped["data"]["claims"][0]["source"]["title"] = long["title"].replace("2023", "2032")
+        out, refusals = self.merge([slipped])
+        self.assertIn("checksum", self.whole(refusals)[slipped["path"]])
+        self.assertEqual((out["claims"], out["titled"]), (0, 0))
+        self.assertNotIn("n2", self.claims())
+
+
 class Signatures(Bank):
     def test_sign_withdraw_and_dispute(self):
         out, refusals = self.merge(
