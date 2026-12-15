@@ -25,8 +25,9 @@ its `superseded_by`, the successor tag) and from newer editions the owner confir
     [{"tag": "<the superseded tag>", "successor": "<the tag that replaces it>"}, ...]
 
 A claim is matched by its `source.title`, which holds the guideline's tag in the bank's short
-style, with the engine's rule for a title (`check._claim_title`: case-folded, white space
-collapsed), and by nothing looser. Only the kinds that lapse with a new edition do: those of
+style, with the engine's rule for a title (`check._claim_title`: case, white space and
+punctuation folded, as a tag is compared: `ACC/AHA ACS 2025` is `ACC AHA ACS 2025`), and by
+nothing looser. Only the kinds that lapse with a new edition do: those of
 `CLAIM_LAPSES` as "edition" (recommendation, threshold). A dose lapses on a changed product text,
 which this command never reads; trial results, mechanisms, test accuracy and epidemiology never
 lapse. A withdrawn or lapsed claim is left as it is, and so is a claim whose source already is the

@@ -728,9 +728,12 @@ def _bank_put(bank, cid, **patch):
 
 
 def _claim_title(claim):
+    """A source's title as two claims, a new edition and the weekly lapse compare it: case,
+    white space and punctuation folded, as a guideline tag is compared (evidence's `_tag_key`),
+    so the bank's `ACC AHA ACS 2025` (the library's tag) is the checks' `ACC/AHA ACS 2025`."""
     source = claim.get("source")
     title = source.get("title") if isinstance(source, dict) else source
-    return " ".join(str(title or "").casefold().split())
+    return " ".join(re.sub(r"[^\w]+", " ", str(title or "").casefold()).split())
 
 
 def _claim_same_source(a, b):
