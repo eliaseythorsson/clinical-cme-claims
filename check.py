@@ -122,6 +122,93 @@ CLAIM_LAPSES = {
     "mechanism": "never",
     "epidemiology": "never",
 }
+# A dose or a cut-off filed under a kind that signing does not gate (#513): a figure in a
+# recommendation or mechanism, a compared figure that is not a share, age or count in
+# epidemiology. Such a claim needs a signature as a dose or threshold does, whatever its label,
+# so a mislabel by any writer (the passage pass, a round's author) cannot key a figure unsigned.
+# A figure is a number that is not part of a name (P2Y12, NG12, PCV20), an edition's year, a
+# section, a grade, a share of a population or a count, or a spelled-out duration or interval.
+# On the bank of 2026-12-15 (3,394 claims) it finds a figure in 95% of dose and of threshold
+# claims and flags 48 claims of the other kinds; trial_result and test_accuracy are never flagged.
+CLAIM_FIGURE_UNIT = (
+    r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|mmHg|bpm|cm|mm|m)\b"
+)
+CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
+CLAIM_FIGURE_SHARE = (
+    r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
+    r"|participants|screened)"
+)
+CLAIM_NOT_FIGURE = [
+    re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
+    re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
+    re.compile(r"\b(?:19|20)\d\d\b(?!\s*" + CLAIM_FIGURE_UNIT + r")"),  # an edition's year
+    re.compile(r"\b\d+(?:\.\d+){2,}\b"),  # a section, 1.7.4
+    re.compile(r"\(\s*\d\s*,\s*[A-D]\s*\)|\(\s*[IVX]+\s*,\s*\d\s*\)"),  # a grade, (1, C), (III, 1)
+    re.compile(
+        r"\b(?:grades?|stages?|type|class(?:es)?|tables?|fig\.?|figure|level|LoE|phase|step|tier"
+        r"|statement|section|recommendation|chapter|part|NYHA|CKD|toxin|serogroups?|genotypes?"
+        r"|factor|trisomy|chromosome|lead)\s+\d+(?:[.,/-]\d+)*",
+        re.I,
+    ),
+    re.compile(  # a share of a population, '20% of patients'
+        r"\b%s\s*%%(?:\s*(?:-|–|to)\s*%s\s*%%)?\s+of\s+(?:all\s+|the\s+)?%s\b"
+        % (CLAIM_FIGURE_NUM, CLAIM_FIGURE_NUM, CLAIM_FIGURE_SHARE),
+        re.I,
+    ),
+    re.compile(  # a count, '7 patients'
+        r"\b%s\s+(?:%s|studies|trials|reports|series)\b" % (CLAIM_FIGURE_NUM, CLAIM_FIGURE_SHARE),
+        re.I,
+    ),
+]
+CLAIM_WORD_NUM = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|twenty|thirty"
+    r"|forty|forty-eight|seventy-two|a few|several)"
+)
+CLAIM_SPELLED_FIGURE = re.compile(
+    r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b"
+    % (CLAIM_WORD_NUM, CLAIM_WORD_NUM)
+    + r"|\b(?:once|twice|thrice|three times|four times)(?:\s+(?:a|per|each))?"
+    r"\s+(?:day|daily|week|weekly|month)\b"
+    r"|\b(?:once|twice|thrice)-?\s*(?:daily|weekly)"
+    r"|\b(?:yearly|annually|monthly|fortnightly|every day|each day|every other day|alternate-day)\b"
+    r"|\bday[- ]\d+\b",
+    re.I,
+)
+CLAIM_COMPARED = re.compile(
+    r"(?:[≥≤<>]|>=|<=)\s*" + CLAIM_FIGURE_NUM + r"|\b(?:at least|more than|less than|fewer than"
+    r"|greater than|above|below|over|under|exceed(?:s|ing)?|no more than|at most|lower than"
+    r"|higher than|or more|or less|or above|or below|or higher|or lower)\s+" + CLAIM_FIGURE_NUM,
+    re.I,
+)
+# after a compared figure, what makes it a rate, an age band or a count rather than a cut-off
+CLAIM_NOT_CUT = re.compile(
+    r"\s*(?:%|years?\b|patients\b|people\b|cases\b|reported\b|studies\b|in\b|of\b|per\b)"
+)
+
+
+def claim_figures(statement):
+    """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words."""
+    s = statement or ""
+    for rx in CLAIM_NOT_FIGURE:
+        s = rx.sub(" ", s)
+    return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(CLAIM_SPELLED_FIGURE.findall(statement or ""))
+
+
+def claim_figure_flag(claim):
+    """True when a claim of a kind signing does not gate holds what may be a dose or a cut-off."""
+    kind, st = claim.get("kind"), claim.get("statement") or ""
+    if kind in ("recommendation", "mechanism"):
+        return claim_figures(st) > 0
+    if kind == "epidemiology":
+        return any(not CLAIM_NOT_CUT.match(st, m.end()) for m in CLAIM_COMPARED.finditer(st))
+    return False
+
+
+def claim_needs_signature(claim):
+    """True when a claim carries a key or a card only once signed: a dose or threshold, or a
+    figure under another kind (claim_figure_flag)."""
+    return claim.get("kind") in CLAIM_NEEDS_SIGNATURE or claim_figure_flag(claim)
+
 
 # ---------------------------------------------------------------- the entry check
 #
@@ -1015,7 +1102,6 @@ def claims_reduce(bank, action, clinicians=(), points=None):
         )
 
     return _bank_refuse(bank, "no action %s." % kind)
-
 
 # ==== COPY from clinical-cme cme_engine/claims_format.py: end ====
 
