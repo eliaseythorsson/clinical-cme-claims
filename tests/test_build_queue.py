@@ -81,6 +81,17 @@ class Queue(unittest.TestCase):
                 claim("old", kind="threshold", standing="lapsed"),
                 claim("cont", standing="contested"),
                 claim("dem", standing="contested", signed="2026-12-01"),
+                # clinical-cme#513: a cut-off filed as a recommendation waits as a threshold does
+                claim(
+                    "fig",
+                    kind="recommendation",
+                    statement="Colchicine is avoided when creatinine clearance is below 30 mL/min.",
+                ),
+                claim(
+                    "rec",
+                    kind="recommendation",
+                    statement="Colchicine is avoided with ciclosporin.",
+                ),
             ]
         )
         q = signing_queue.build(self.root, now="2026-12-14T00:00:00Z")
@@ -93,9 +104,10 @@ class Queue(unittest.TestCase):
                 "t3": ["tier 3"],
                 "cont": ["contested"],
                 "dem": ["demoted from signed"],
+                "fig": ["unsigned figure in a recommendation"],
             },
         )
-        self.assertEqual(q["count"], 5)
+        self.assertEqual(q["count"], 6)
         self.assertEqual(q["ranked_by"], "readings")
         dem = next(e for e in q["claims"] if e["id"] == "dem")
         self.assertTrue(dem["demoted"])

@@ -2,7 +2,8 @@
 """The signing page's queue (clinical-cme#427, ADR 0033): the claims waiting for a physician,
 written as one JSON file for the owner's signing page (`data/queue.json` there).
 
-Waiting for a physician: a dose or threshold not signed; a tier 3 claim not signed; a contested
+Waiting for a physician: a dose or threshold not signed, or a figure under another kind
+(`claim_needs_signature`, clinical-cme#513); a tier 3 claim not signed; a contested
 claim, demoted from signed or not. Withdrawn and lapsed claims never wait. Each entry carries the
 claim's own fields (statement, kind, tier, source, url, fulltext_url, locator, anchor, fact,
 standing, signed, and a physician's history of edits and public comments) and every reading of it
@@ -64,6 +65,8 @@ def waiting(claim):
     why = []
     if claim.get("kind") in check.CLAIM_NEEDS_SIGNATURE:
         why.append("unsigned " + claim["kind"])
+    elif check.claim_needs_signature(claim):  # a figure under another kind (clinical-cme#513)
+        why.append("unsigned figure in a " + claim["kind"])
     if claim.get("tier") == 3:
         why.append("tier 3")
     return why
