@@ -130,8 +130,9 @@ replaced (`tools/audit.py`; it prints ids and counts only):
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
 the same for the same bank, seed and date. It leaves out claims that are `withdrawn` or `lapsed`
-and claims with a reading dated in the last 8 weeks. FILE is a JSON list of `id`, `point`, `kind`,
-`source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
+and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `pool`,
+`excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
+`point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
 are written as ordinary readings, and the usual rules raise or contest standings.
 
 `lapse` never guesses. FILE is a JSON list, `[{"tag": "<superseded tag>", "successor": "<new
