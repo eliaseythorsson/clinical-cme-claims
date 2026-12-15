@@ -163,13 +163,29 @@ class Sample(Base):
         )
         self.assertEqual(code, 0)
         with open(out, encoding="utf-8") as fh:
-            rows = json.load(fh)
+            written = json.load(fh)
+        rows = written["claims"]
         self.assertEqual(len(rows), 5)
         for r in rows:
             self.assertEqual(sorted(r), sorted(audit.READING_KEYS))
         printed = json.loads(text)
         self.assertEqual(printed["ids"], [r["id"] for r in rows])
         self.assertNotIn("Widgets are tuned", text)
+
+    def test_the_file_holds_every_key_printed_and_the_claims(self):
+        # clinical-cme#518: a brief written from the printed line named an `ids` key the file,
+        # then a bare list, did not have
+        out = os.path.join(self.root, "list.json")
+        code, text = self.run_main(
+            "sample", "--n", "5", "--seed", "2026-12-14", "--date", "2026-12-14", "--out", out
+        )
+        self.assertEqual(code, 0)
+        with open(out, encoding="utf-8") as fh:
+            written = json.load(fh)
+        printed = json.loads(text)
+        self.assertEqual(sorted(written), sorted(list(printed) + ["claims"]))
+        self.assertEqual({k: written[k] for k in printed}, printed)
+        self.assertNotIn("claims", printed)
 
 
 class Lapse(Base):

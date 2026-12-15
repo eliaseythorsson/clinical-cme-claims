@@ -11,9 +11,11 @@
 The sample is stratified by `kind` (each kind in proportion to its share of the pool, and at least
 one of every kind present when `n` allows), and it is the same for the same bank, seed and date.
 The pool leaves out claims that are `withdrawn` or `lapsed` and claims that have a reading in
-`readings/` dated within the last `--exclude-weeks` weeks before `--date` (default: today). FILE
-is a JSON list, one object a claim, with these keys and no others: `id`, `point`, `kind`,
-`source` (the claim's source object), `url`, `locator`.
+`readings/` dated within the last `--exclude-weeks` weeks before `--date` (default: today). The
+line printed is a JSON object: `sampled`, `by_kind`, `pool`, `excluded_recent` and `ids`. FILE is
+that object with one key more, `claims`: a list, one object a claim in the order of `ids`, with
+these keys and no others: `id`, `point`, `kind`, `source` (the claim's source object), `url`,
+`locator`.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed: FILE is a JSON list the session writes from
@@ -221,20 +223,19 @@ def main(argv=None):
             if args.n < 1 or args.exclude_weeks < 0:
                 raise ValueError("--n must be at least 1 and --exclude-weeks not negative")
             out = sample(args.root, args.n, args.seed, args.exclude_weeks, args.date)
+            # the file holds every key the line printed, then the claims (clinical-cme#518): a
+            # brief written from the printed line names keys the file has
+            printed = {
+                "sampled": len(out["claims"]),
+                "by_kind": out["by_kind"],
+                "pool": out["pool"],
+                "excluded_recent": out["excluded"],
+                "ids": [c["id"] for c in out["claims"]],
+            }
             with open(args.out, "w", encoding="utf-8") as fh:
-                json.dump(out["claims"], fh, ensure_ascii=False, indent=1)
+                json.dump({**printed, "claims": out["claims"]}, fh, ensure_ascii=False, indent=1)
                 fh.write("\n")
-            print(
-                json.dumps(
-                    {
-                        "sampled": len(out["claims"]),
-                        "by_kind": out["by_kind"],
-                        "pool": out["pool"],
-                        "excluded_recent": out["excluded"],
-                        "ids": [c["id"] for c in out["claims"]],
-                    }
-                )
-            )
+            print(json.dumps(printed))
             return 0
         found = read_successors(args.successors)
         out = lapse(args.root, found, args.date, args.dry_run)
