@@ -303,6 +303,88 @@ class Lapse(Base):
             self.assertEqual(self.lapse()[0], 2)
         self.assertEqual(self.snapshot(), before)
 
+    def checks(self, **sets):
+        """A guideline_checks.json with one record of OLD a set: its successor, or None."""
+        path = os.path.join(self.root, "guideline_checks.json")
+        record = lambda new: {  # noqa: E731 -- one-line record
+            "tag": "Widget-Guideline 2020",
+            "status": "superseded" if new else "current",
+            "superseded_by": new,
+        }
+        other = {"tag": "Another widget guideline 2021", "status": "current", "superseded_by": None}
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"sets": {k: {"records": [record(v), other]} for k, v in sets.items()}}, fh)
+        return path
+
+    def test_the_banks_own_file_is_read_without_a_flag(self):
+        # clinical-cme#517: the owner's confirmed editions live in successors.json at the root
+        with open(self.file, "w", encoding="utf-8") as fh:
+            json.dump([{"tag": OLD, "successor": NEW, "confirmed": "2026-12-15"}], fh)
+        code, out = self.run_main("lapse", "--date", "2026-12-20")
+        data = json.loads(out)
+        self.assertEqual((code, len(data["lapsed"])), (0, 4))
+        self.assertEqual(data["successors"], {"confirmed": 1, "checks": 0})
+
+    def test_no_file_and_no_checks_lapses_nothing(self):
+        os.remove(self.file)
+        code, out = self.run_main("lapse", "--date", "2026-12-20")
+        self.assertEqual((code, json.loads(out)["lapsed"]), (0, []))
+
+    def test_a_confirmed_day_must_be_a_date(self):
+        before = self.snapshot()
+        with open(self.file, "w", encoding="utf-8") as fh:
+            json.dump([{"tag": OLD, "successor": NEW, "confirmed": "last week"}], fh)
+        self.assertEqual(self.lapse()[0], 2)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_tag_superseded_in_every_set_lapses_from_the_checks(self):
+        self.successors({})
+        path = self.checks(International=NEW, Europe=NEW)
+        code, out = self.lapse("--checks", path)
+        data = json.loads(out)
+        self.assertEqual((code, len(data["lapsed"])), (0, 4))
+        self.assertEqual(data["successors"], {"confirmed": 0, "checks": 1})
+        self.assertEqual(data["one_set_only"], [])
+
+    def test_a_tag_superseded_in_one_set_only_does_not_lapse(self):
+        # a guideline more appropriate for one region is not a new edition
+        self.successors({})
+        path = self.checks(International=None, Europe="European widget guideline 2024")
+        code, out = self.lapse("--checks", path)
+        data = json.loads(out)
+        self.assertEqual((code, data["lapsed"]), (0, []))
+        self.assertEqual(data["one_set_only"], ["Widget-Guideline 2020"])
+        # until the owner confirms it
+        self.successors({OLD: "European widget guideline 2024"})
+        data = json.loads(self.lapse("--checks", path)[1])
+        self.assertEqual(len(data["lapsed"]), 4)
+        self.assertEqual(data["one_set_only"], [])
+
+    def test_the_owners_row_holds_over_the_checks(self):
+        # the checks name NEW, the owner another: a claim from the owner's successor stays
+        self.successors({OLD: "Another widget guideline 2021"})
+        path = self.checks(International=NEW, Europe=NEW)
+        data = json.loads(self.lapse("--checks", path)[1])
+        self.assertEqual(data["successors"], {"confirmed": 1, "checks": 0})
+        self.assertEqual(self.standings()["new-rec"], "checked")
+        self.assertEqual(self.standings()["c-recommendation"], "lapsed")
+
+    def test_a_checks_file_that_is_not_one_is_refused(self):
+        before = self.snapshot()
+        path = os.path.join(self.root, "guideline_checks.json")
+        for bad in ("{", "[]", '{"sets": {"International": {"records": [{"status": "current"}]}}}'):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(bad)
+            self.assertEqual(self.lapse("--checks", path)[0], 2, bad)
+        self.assertEqual(self.lapse("--checks", path + ".missing")[0], 2)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_file_this_bank_ships_reads(self):
+        found = audit.read_successors(os.path.join(ROOT, audit.SUCCESSORS_FILE))
+        titles = {check._claim_title(c) for c in audit.B.read_bank(ROOT)[0]["claims"]}
+        # a confirmed row names a source the bank holds or held: a typo would lapse nothing
+        self.assertEqual([t for k, (t, _) in found.items() if k not in titles], [])
+
     def test_check_passes_after_lapse(self):
         self.assertEqual(self.lapse()[0], 0)
         problems, _ = check.check(

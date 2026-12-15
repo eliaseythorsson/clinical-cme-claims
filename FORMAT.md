@@ -126,7 +126,7 @@ The weekly task checks a sample of the bank against its sources and lapses what 
 replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
-    python3 tools/audit.py lapse --successors FILE --date YYYY-MM-DD [--dry-run]
+    python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
 the same for the same bank, seed and date. It leaves out claims that are `withdrawn` or `lapsed`
@@ -135,12 +135,27 @@ and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_ki
 `point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
 are written as ordinary readings, and the usual rules raise or contest standings.
 
-`lapse` never guesses. FILE is a JSON list, `[{"tag": "<superseded tag>", "successor": "<new
-tag>"}]`, that the session writes from two sources and nothing else: the `superseded_by` records
-of clinical-cme's central guideline checks (`templates/guideline_checks.json`, status
-`superseded`), and a newer edition of the same tag family in the library summary that the owner
-has confirmed. The tool reads only FILE, never those sources.
-A claim whose `source.title` is the old tag (case and spacing ignored, nothing looser) and whose
+`lapse` never guesses, and reads its two sources itself (clinical-cme#517):
+
+- **`successors.json`** at the bank's root: the newer editions the owner has confirmed. It is the
+  one place a confirmation is recorded, so a scheduled run sees it. A JSON list,
+  `[{"tag": "<superseded tag>", "successor": "<new tag>", "confirmed": "YYYY-MM-DD"}]`; `tag` is
+  a source title the bank holds (a test refuses any other), `confirmed` the day the owner said so.
+  Tags only, never a guideline's wording. `--successors FILE` reads another file in its place.
+- **`--checks FILE`**: clinical-cme's central guideline checks (`templates/guideline_checks.json`).
+  A tag lapses from them only when every set holding it says `superseded`: a new edition is new
+  everywhere, while a guideline more appropriate for one region replaces the tag in that set
+  alone. Such a tag is printed under `one_set_only` and waits for the owner. Where both sources
+  name a tag, the owner's row holds.
+
+**Confirming an edition** is done in a session with the owner, never by a scheduled task: he
+names the old tag and the new one (the weekly task's report lists the pairs it found, `to_confirm`;
+so does a library update); the session adds the row to `successors.json` with today's date, runs
+the tests, and opens a pull request "Confirm new edition: <old> → <new>" with auto-merge on. The
+next weekly audit lapses the claims. A row stays after its claims have lapsed: it is the record
+of why.
+
+A claim whose `source.title` is the old tag (case, spacing and punctuation ignored, nothing looser) and whose
 kind lapses with an edition (`recommendation`, `threshold`) becomes `lapsed`. A dose lapses only on
 a changed product text, so never here; trial results, mechanisms, test accuracy and epidemiology
 never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay as they are. No
