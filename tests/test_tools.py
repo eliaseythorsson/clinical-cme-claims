@@ -223,6 +223,62 @@ class Submissions(Bank):
         self.assertIn("does not resolve", refusals[0]["reason"])
 
 
+class Titles(Bank):
+    """A submitted claim of a document the bank holds takes the bank's title (clinical-cme#447)."""
+
+    TAG = "ESC endocarditis 2023"
+    DOI = "https://doi.org/10.1093/eurheartj/ehad193"
+
+    def setUp(self):
+        super().setUp()
+        src = {"title": self.TAG, "body": "ESC", "year": 2023}
+        rows = [claim("b1", round=WRITER), claim("b2"), claim("b3", url=self.DOI, source=src)]
+        rows.append(claim("b4", url="https://www.nice.org.uk/guidance/ng12/chapter/1", source=src))
+        two = {"title": "Another tag 2020", "body": "ESC", "year": 2020}
+        rows.append(claim("b5", url="https://doi.org/10.1000/two", source=src))
+        rows.append(claim("b6", url="https://doi.org/10.1000/TWO", source=two))
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+
+    def submit(self, *urls):
+        long = {"title": "2023 ESC Guidelines for the management of endocarditis", "body": "ESC"}
+        rows = [claim("n%d" % i, url=u, source=dict(long, year=2023)) for i, u in enumerate(urls)]
+        out, refusals = self.merge([submission(1, R1, claims=rows)])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        return out, {k: v["source"]["title"] for k, v in self.claims().items()}
+
+    def test_the_same_doi_on_a_publishers_page_takes_the_banks_title(self):
+        out, titles = self.submit(
+            self.DOI,
+            "https://academic.oup.com/doi/full/10.1093/EURHEARTJ/ehad193/",
+            "https://www.nice.org.uk/guidance/NG12",
+        )
+        self.assertEqual(out["titled"], 3)
+        self.assertEqual([titles[k] for k in ("n0", "n1", "n2")], [self.TAG] * 3)
+
+    def test_another_document_or_one_under_two_titles_keeps_its_own(self):
+        out, titles = self.submit(
+            "https://doi.org/10.1093/eurheartj/ehad194",  # another DOI
+            "https://doi.org/10.1000/two",  # the bank holds it under two titles
+            "https://academic.oup.com/eurheartj/article/44/39/3948/7243107",  # no DOI in it
+        )
+        self.assertEqual(out["titled"], 0)
+        self.assertTrue(all(titles[k].startswith("2023 ESC") for k in ("n0", "n1", "n2")))
+
+    def test_document_key(self):
+        key = B.document_key
+        self.assertEqual(
+            key("https://dx.doi.org/10.1056/NEJMoa2302392"), "doi:10.1056/nejmoa2302392"
+        )
+        self.assertEqual(
+            key("https://www.ahajournals.org/doi/pdf/10.1161/CIR.0000000000001123?download=true"),
+            "doi:10.1161/cir.0000000000001123",
+        )
+        self.assertEqual(key("https://www.nice.org.uk/guidance/cg50/chapter/x"), "nice:cg50")
+        self.assertEqual(key("https://WWW.uroweb.org/guidelines/x/"), "url:uroweb.org/guidelines/x")
+        self.assertIsNone(key("not a url"))
+
+
 class Signatures(Bank):
     def test_sign_withdraw_and_dispute(self):
         out, refusals = self.merge(
