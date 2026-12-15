@@ -101,6 +101,25 @@ A submission is one submitter's claims (standing `checked`, no signature) and re
 through the inbox page for the nightly merge. It is refused whole when it is over 1 MB, or when
 it takes its submitter past 300 claims and readings in a day.
 
+The document on the inbox page is `{round, created, claims, readings, engine, checksum}`. A
+round sends it once the round is saved, never when it is prepared (clinical-cme#498).
+
+**The checksum** (clinical-cme#498). The document reaches the page by an assistant retyping the
+engine's file into a database call, so the engine adds `checksum` and the merge refuses whole a
+submission that does not match it: one changed character or a dropped line, and nothing of it
+is filed. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
+keys sorted, no spaces and non-ASCII escaped (Python: `json.dumps(body, sort_keys=True,
+separators=(",", ":"), ensure_ascii=True)`); a field left out reads as null, `claims` and
+`readings` as empty. `tools/bank.py` (`submission_checksum`) and clinical-cme's engine compute
+it; their tests share one vector, and `tests/test_parity.py` compares the two. It guards against
+a slip, not against a submitter who means to deceive.
+
+A submission **without** a checksum is taken only from an engine that wrote none, `engine` up
+to `8.13.0`, and counted as `unchecked` in the merge's summary; from a later engine, or with no
+`engine`, it is refused. One such submission (9 readings) waited in the inbox on 2026-12-16, and
+no other had ever been sent; when no engine up to 8.13.0 submits any longer, lower
+`CHECKSUM_LEGACY` in `tools/bank.py` so that every submission needs its checksum.
+
 ## The nightly merge and the weekly demote
 
 The owner's scheduled tasks run them (`tools/nightly_prompt.md`, `tools/weekly_prompt.md`), each

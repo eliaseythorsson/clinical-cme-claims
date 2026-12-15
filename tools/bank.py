@@ -3,9 +3,12 @@
 read from its files as `claims_reduce` holds it, written back to its files, and the resolved-address
 check of a source's host. Standard library only, Python 3.8+. The rules are check.py's (its copy of
 the engine module), never restated here. Also the bank's title for a submitted claim's document
-(clinical-cme#447): `document_key` and `bank_titles`."""
+(clinical-cme#447): `document_key` and `bank_titles`; and a submission's checksum
+(clinical-cme#498): `submission_checksum` and `checksum_problem`."""
 
+import hashlib
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -211,3 +214,55 @@ def bank_title(titles, claim):
     if title and check._claim_title({"source": {"title": title}}) != check._claim_title(claim):
         return title
     return None
+
+
+# ---------------------------------------------------------------- a submission's checksum
+#
+# clinical-cme#498 (after #505). A submission reaches the inbox page by an assistant retyping the
+# engine's file into a database call: nothing carries the bytes. So the engine adds `checksum`,
+# and the merge refuses whole a submission that does not match it: one changed character, a
+# dropped line. It guards against a slip in transit, not against a submitter who means to
+# deceive (anyone can compute it): the entry check and the guards stay what they were.
+#
+# The sum: `sha256:` and the SHA-256, in hex, of the JSON of the five fields below, keys sorted,
+# no spaces, non-ASCII escaped; a field left out reads as null, `claims` and `readings` as empty.
+# clinical-cme's cme_engine/prepared.py (`submission_checksum`) computes the same; both
+# repositories' tests hold one shared vector.
+#
+# Engines up to CHECKSUM_LEGACY wrote none. Theirs is still taken, and counted (`unchecked` in
+# the merge's summary); from a later engine, or with no engine named, a missing checksum is
+# itself the slip. Remove the legacy door once no such engine submits (see FORMAT.md).
+
+SUBMISSION_SUMMED = ("round", "created", "claims", "readings", "engine")
+CHECKSUM_LEGACY = (8, 13, 0)  # the last engine version whose submissions carry no checksum
+ENGINE_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+
+def submission_checksum(data):
+    """The checksum of a submission's document, as the engine computes it (the comment above)."""
+    body = {k: data.get(k) for k in SUBMISSION_SUMMED}
+    body["claims"], body["readings"] = body["claims"] or [], body["readings"] or []
+    text = json.dumps(body, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def checksum_problem(data):
+    """(why a submission is refused for its checksum, or None; whether it is taken unchecked: an
+    engine that wrote none)."""
+    if "checksum" not in data:
+        engine = data.get("engine")
+        m = ENGINE_RE.match(engine) if isinstance(engine, str) else None
+        if m and tuple(int(x) for x in m.groups()) <= CHECKSUM_LEGACY:
+            return None, True
+        return (
+            "checksum: missing (only an engine up to %s sends none)"
+            % ".".join(str(x) for x in CHECKSUM_LEGACY),
+            False,
+        )
+    if data["checksum"] != submission_checksum(data):  # also one that is no checksum at all
+        return (
+            "checksum: the document is not the one its engine wrote (it was changed on the way "
+            "to the inbox); nothing of it is filed",
+            False,
+        )
+    return None, False

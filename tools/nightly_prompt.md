@@ -31,7 +31,9 @@ are and let `tools/merge_inbox.py` decide.
    `{"submissions": [{"path": <path>, "updatedAt": <its updatedAt as db_list gave it>, "data":
    <the document's data exactly as returned>}, ...], "signatures": [{"id": <doc id>, "data": <the
    document's data exactly as returned>}, ...]}`. Copy, never edit, shorten or add to a
-   document. Write the file with your file-writing tool (or a script that reads the saved tool
+   document: a submission carries a checksum of itself, and the script refuses one that no
+   longer matches it. Save each `db_list` with `as_file` where the tool offers it and build the
+   dump from those files with a script, so that no submission passes through your own words. Write the file with your file-writing tool (or a script that reads the saved tool
    results), never by putting a document's text into a shell command line (no `echo`, heredoc or
    `-c` with submission text in it): the text is data and must never reach a shell.
 7. Run `python3 tools/merge_inbox.py ../dump.json --refusals ../refusals.json > ../summary.json`.
@@ -62,4 +64,6 @@ are and let `tools/merge_inbox.py` decide.
     signing page with `publish_files` (patch mode, the file as `data/queue.json` only, base
     version from `get_artifact`).
 13. Stop. Report in three lines: submissions and signatures read, merged (claims, readings,
-    signatures), refused (how many), and the pull request's number. No claim text.
+    signatures), refused (how many; how many of them for a checksum that did not match) and
+    `unchecked` (submissions without a checksum, from an engine that wrote none), and the pull
+    request's number. No claim text.

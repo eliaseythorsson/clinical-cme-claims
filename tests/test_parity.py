@@ -6,6 +6,7 @@ does); without it, or before the module is in that checkout, these tests are ski
 
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -47,3 +48,51 @@ class Parity(unittest.TestCase):
             check.bank_points(blueprint),
             "refresh decision_points.txt: python3 check.py --cut-points ... --commit ...",
         )
+
+
+PREPARED = os.path.join(SKILL, "scripts", "cme_engine", "prepared.py")
+
+
+def _engine_sums():
+    return CHECKOUT and os.path.exists(PREPARED) and "def submission_checksum(" in read(PREPARED)
+
+
+@unittest.skipUnless(_engine_sums(), "CLINICAL_CME's engine writes no submission checksum yet")
+class ChecksumParity(unittest.TestCase):
+    """A submission's checksum (clinical-cme#498) is computed twice, by the engine that writes it
+    and by tools/bank.py that verifies it: the two must give one answer for any document."""
+
+    DOCS = [
+        {"round": "ab" * 8, "created": "2026-12-16T08:00:00Z", "claims": [], "readings": []},
+        {
+            "round": None,
+            "created": "2026-12-16T08:00:00Z",
+            "engine": "9.1.0",
+            "claims": [
+                {"id": "rnd-1", "statement": 'Widgets: \u00b5m, \u2265 3, \U0001f527 "tuned"\n.'},
+                {"tier": 2, "source": {"year": 2025, "title": "W\u00efdget"}, "z": [1, 2.5, None]},
+            ],
+            "readings": [{"claim": "lib-1-1", "verdict": "disagree", "says": "tab\there"}],
+            "checksum": "sha256:" + "0" * 64,
+        },
+        {"engine": "8.14.0"},
+    ]
+
+    def test_the_engine_and_the_bank_compute_the_same_checksum(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import bank
+
+        code = (
+            "import json, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from cme_engine.prepared import submission_checksum\n"
+            "print(json.dumps([submission_checksum(d) for d in json.load(sys.stdin)]))\n"
+        )
+        run = subprocess.run(
+            [sys.executable, "-c", code, os.path.join(SKILL, "scripts")],
+            input=json.dumps(self.DOCS),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), [bank.submission_checksum(d) for d in self.DOCS])
