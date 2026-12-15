@@ -20,7 +20,9 @@ by the database's day: below);
 each claim then enters with standing checked, `round` set from the submission's (the entry check
 in submission mode, and the resolved-address check of its url and full-text url: DNS here, never
 in check.py; a host that resolves to no address, or to a private, loopback, link-local or
-reserved one, refuses the claim); a claim already in the bank is passed over; each reading of a
+reserved one, refuses the claim); a claim whose url names a document the bank holds under one
+title takes that title (`titled`: bank.bank_title, clinical-cme#447); a claim already in the
+bank is passed over; each reading of a
 bank claim is counted by `claims_reduce` `read` (corroborated, contested, a signed claim marked)
 and appended to its readings file, a round's second reading of a claim dropped. Then every
 signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
@@ -96,6 +98,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     at = at or now()
     points = check.load_points() if points is None else points
     bank, order, _ = B.read_bank(root, points)
+    titles = B.bank_titles(bank)  # as the bank was before this run's claims
     refusals, touched, new_readings, cache = [], set(), [], {}
     out = {
         "submissions": [],
@@ -103,6 +106,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "claims": 0,
         "readings": 0,
         "passed_over": 0,
+        "titled": 0,
         "dropped_readings": 0,
         "signed": 0,
         "refused": 0,
@@ -145,6 +149,10 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             if found:
                 reasons.append("claim %s: %s" % (cid, "; ".join(found)))
                 continue
+            title = B.bank_title(titles, claim)
+            if title:  # the bank's title for a document it holds (clinical-cme#447)
+                claim = dict(claim, source=dict(claim["source"], title=title))
+                out["titled"] += 1
             if B.find(bank, cid) is not None:
                 out["passed_over"] += 1
                 continue

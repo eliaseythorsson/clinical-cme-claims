@@ -2,13 +2,15 @@
 """What the inbox merge and the weekly demote share (eliaseythorsson/clinical-cme#426): the bank
 read from its files as `claims_reduce` holds it, written back to its files, and the resolved-address
 check of a source's host. Standard library only, Python 3.8+. The rules are check.py's (its copy of
-the engine module), never restated here."""
+the engine module), never restated here. Also the bank's title for a submitted claim's document
+(clinical-cme#447): `document_key` and `bank_titles`."""
 
 import ipaddress
 import os
+import re
 import socket
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -151,3 +153,61 @@ def claim_hosts_problems(claim, resolver=resolve, cache=None):
         if name in claim:
             out.extend(host_problems(name, claim[name], resolver, cache))
     return out
+
+
+# ---------------------------------------------------------------- one document, one title
+#
+# The bank names a guideline by its tag (`ESC endocarditis 2023`); a round's author may write the
+# publisher's title (`2023 ESC Guidelines for the management of endocarditis`). Under a second
+# title a claim would not lapse with its guideline and the claim writers would not find it
+# (clinical-cme#447). A submitted claim whose url names a document the bank already holds under
+# one title takes that title. A document is its DOI wherever the url carries it (doi.org, or a
+# publisher's /doi/ path; DOIs ignore case), a NICE guidance number, or else the url itself
+# (host in lower case, no fragment, no trailing slash). A document under two titles in the bank
+# gives none: the merge never guesses.
+
+DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s?#]+)")
+NICE_RE = re.compile(r"/guidance/([a-z]+[0-9]+)(?:/|$)")
+
+
+def document_key(url):
+    """What document `url` names: "doi:<doi>", "nice:<number>" or "url:<host><path>[?query]";
+    None when it is not a web address."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if not host:
+        return None
+    path = unquote(parts.path)
+    m = DOI_RE.search(path)
+    if m:
+        return "doi:" + m.group(1).rstrip("/").lower()
+    if host in ("nice.org.uk", "www.nice.org.uk"):
+        m = NICE_RE.search(path.lower())
+        if m:
+            return "nice:" + m.group(1)
+    if host.startswith("www."):
+        host = host[4:]
+    return "url:" + host + (path.rstrip("/") or "") + ("?" + parts.query if parts.query else "")
+
+
+def bank_titles(bank):
+    """{document key: the one title the bank's claims of that document carry}; a document under
+    two titles (as `check._claim_title` compares them) is left out."""
+    found = {}
+    for c in bank["claims"]:
+        key = document_key(c.get("url"))
+        title = (c.get("source") or {}).get("title")
+        if key and title:
+            found.setdefault(key, {}).setdefault(check._claim_title(c), title)
+    return {k: next(iter(v.values())) for k, v in found.items() if len(v) == 1}
+
+
+def bank_title(titles, claim):
+    """The bank's title for `claim`'s document when it differs from the claim's own, else None."""
+    title = titles.get(document_key(claim.get("url")))
+    if title and check._claim_title({"source": {"title": title}}) != check._claim_title(claim):
+        return title
+    return None
