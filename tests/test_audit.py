@@ -232,7 +232,6 @@ class Lapse(Base):
             "Widget guideline 2020 (focused)",
             "Big widget guideline 2020",
             "Gadget guideline 2020",
-            "Widget-guideline 2020",
         )
         rows = [claim("near-%d" % i, title=t) for i, t in enumerate(near)]
         self.write("claims/RHEUM/RHEUM-01b.jsonl", rows + [claim("exact", title=OLD)])
@@ -247,6 +246,18 @@ class Lapse(Base):
             out = json.loads(self.lapse()[1])
             self.assertEqual(out["lapsed"], ["near-%d" % near.index(t)], t)
         self.assertEqual(self.standings()["exact"], "checked")
+
+    def test_a_tag_differing_only_in_punctuation_is_the_same_tag(self):
+        """The bank holds the library's tag (`ACC AHA ACS 2025`: a file name has no slash); the
+        guideline checks name it `ACC/AHA ACS 2025` (clinical-cme#447)."""
+        same = ("Widget-guideline 2020", "Widget/guideline, 2020", "WIDGET guideline (2020)")
+        rows = [claim("same-%d" % i, title=t) for i, t in enumerate(same)]
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        self.assertEqual(self.lapse()[0], 0)
+        self.assertEqual(set(self.standings().values()), {"lapsed"})
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim("exact", title=OLD)])
+        self.successors({"widget/GUIDELINE-2020": NEW})
+        self.assertEqual(json.loads(self.lapse()[1])["lapsed"], ["exact"])
 
     def test_the_same_id_in_another_subtopic_is_not_lapsed_with_it(self):
         self.write(
