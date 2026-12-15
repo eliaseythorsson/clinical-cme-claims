@@ -5,7 +5,7 @@
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8]
                                   [--date YYYY-MM-DD]
-    python3 tools/audit.py lapse --successors FILE --date YYYY-MM-DD [--dry-run]
+    python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws a random sample of the bank's claims for a reader to check against their source.
 The sample is stratified by `kind` (each kind in proportion to its share of the pool, and at least
@@ -18,11 +18,21 @@ these keys and no others: `id`, `point`, `kind`, `source` (the claim's source ob
 `locator`.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
-explicit and never guessed: FILE is a JSON list the session writes from
-clinical-cme's `templates/guideline_checks.json` (a record with status `superseded`: its `tag` and
-its `superseded_by`, the successor tag) and from newer editions the owner confirms:
+explicit and never guessed. It has two sources, and this command reads both itself, so no session
+builds a file by hand (clinical-cme#517):
 
-    [{"tag": "<the superseded tag>", "successor": "<the tag that replaces it>"}, ...]
+- `successors.json` at the bank's root (`--successors` names another file): the newer editions the
+  owner has confirmed, the one place they are recorded. A JSON list,
+  `[{"tag": "<the superseded tag>", "successor": "<the tag that replaces it>", "confirmed":
+  "YYYY-MM-DD"}, ...]`; `confirmed` is the day he said so and may be left out. A row is added only
+  in a session with the owner, by pull request (FORMAT.md, "The weekly audit"). Tags only: never a
+  guideline's wording.
+- `--checks FILE`: clinical-cme's `templates/guideline_checks.json`. A tag lapses from it only when
+  **every** set that holds a record of the tag says `superseded` with a `superseded_by`. A tag
+  superseded in one set and not in another was replaced by a guideline more appropriate for that
+  region, not by a new edition: it is printed under `one_set_only` and nothing of it lapses unless
+  the owner confirms it in `successors.json`. Where the two sources name different successors for
+  one tag, the owner's row holds.
 
 A claim is matched by its `source.title`, which holds the guideline's tag in the bank's short
 style, with the engine's rule for a title (`check._claim_title`: case, white space and
@@ -32,15 +42,14 @@ nothing looser. Only the kinds that lapse with a new edition do: those of
 which this command never reads; trial results, mechanisms, test accuracy and epidemiology never
 lapse. A withdrawn or lapsed claim is left as it is, and so is a claim whose source already is the
 successor. The change is the format's own transition, `claims_reduce` "new_edition", run one
-sub-topic at a time (an id is unique in its file only). The successors file holds two kinds of
-entry and nothing else: the `superseded_by` records of the central guideline checks, and a newer
-edition of the same tag family in the library summary that the owner has confirmed in the session.
-This command reads neither source itself; it reads only the file. With `--dry-run` the claims that
+sub-topic at a time (an id is unique in its file only). With `--dry-run` the claims that
 would lapse are printed and nothing is written. `--date` is the day of the run: validated and
 printed in the report, stored in no claim (the format has no lapse date; a claim's `checked` stays
 the day it was checked, and the commit dates the lapse). A bank that does not check clean before
-the change is refused and nothing is written. Exit 0 when the bank checks clean after the change,
-1 when it does not, 2 for a successors file that cannot be read or a bank that is not clean."""
+the change is refused and nothing is written. The report also gives `successors` (how many tags
+each source gave: `confirmed`, `checks`). Exit 0 when the bank checks clean after the change,
+1 when it does not, 2 for a successors or checks file that cannot be read or a bank that is not
+clean."""
 
 import argparse
 import datetime
@@ -120,10 +129,17 @@ def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None
     }
 
 
+SUCCESSORS_FILE = "successors.json"  # at the bank's root: the editions the owner confirmed
+
+
+def _key(tag):
+    return check._claim_title({"source": tag})
+
+
 def read_successors(path):
-    """{normalised old tag: (old tag, successor)} from the successors file; ValueError when the
-    file is not a list of {"tag", "successor"} with plain, different tags, or a tag has two
-    successors."""
+    """{normalised old tag: (old tag, successor)} from a successors file; ValueError when the
+    file is not a list of {"tag", "successor"} (and, if given, "confirmed": a date) with plain,
+    different tags, or a tag has two successors."""
     try:
         with open(path, encoding="utf-8") as fh:
             rows = json.load(fh)
@@ -133,18 +149,70 @@ def read_successors(path):
         raise ValueError("%s is not a list" % path)
     found = {}
     for n, row in enumerate(rows, 1):
-        if not isinstance(row, dict) or set(row) != {"tag", "successor"}:
-            raise ValueError('entry %d is not {"tag", "successor"}' % n)
+        if not isinstance(row, dict) or not {"tag", "successor"} <= set(row) <= {
+            "tag",
+            "successor",
+            "confirmed",
+        }:
+            raise ValueError('entry %d is not {"tag", "successor"[, "confirmed"]}' % n)
         tag, new = row["tag"], row["successor"]
         if not all(isinstance(x, str) and x.strip() for x in (tag, new)):
             raise ValueError("entry %d: tag and successor must be non-empty text" % n)
-        key, new_key = (check._claim_title({"source": x}) for x in (tag, new))
+        if "confirmed" in row:
+            try:
+                parse_date(row["confirmed"])
+            except ValueError as e:
+                raise ValueError("entry %d: confirmed: %s" % (n, e)) from None
+        key, new_key = _key(tag), _key(new)
         if key == new_key:
             raise ValueError("entry %d: a tag is its own successor" % n)
-        if key in found and check._claim_title({"source": found[key][1]}) != new_key:
+        if key in found and _key(found[key][1]) != new_key:
             raise ValueError("entry %d: %r has two successors" % (n, tag))
         found[key] = (tag, new)
     return found
+
+
+def read_checks(path):
+    """({normalised tag: (tag, successor)}, [tags superseded in one set only]) from clinical-cme's
+    `guideline_checks.json`. A tag is taken only when every set holding a record of it says
+    `superseded` and names a successor: a new edition is one everywhere, while a guideline more
+    appropriate for one region replaces the tag in that set alone. The successor is the first
+    set's. ValueError when the file cannot be read or is not that file."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        sets = data["sets"]
+        records = [(name, r) for name in sets for r in sets[name]["records"]]
+        seen = {}
+        for _name, r in records:
+            tag, new = r["tag"], r.get("superseded_by")
+            over = r.get("status") == "superseded" and isinstance(new, str) and bool(new.strip())
+            seen.setdefault(_key(tag), []).append((tag, new if over else None))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise ValueError("cannot read %s: %s" % (path, type(e).__name__)) from e
+    found, one_set_only = {}, []
+    for key, rows in seen.items():
+        news = [new for _tag, new in rows if new]
+        if not news:
+            continue
+        if len(news) < len(rows):
+            one_set_only.append(rows[0][0])
+        elif _key(news[0]) != key:
+            found[key] = (rows[0][0], news[0])
+    return found, sorted(one_set_only)
+
+
+def gather_successors(root=B.ROOT, successors=None, checks=None):
+    """The two sources as one map for `lapse`, the owner's rows over the checks', and what each
+    gave: ({key: (tag, successor)}, {"confirmed": n, "checks": n}, one_set_only). The bank's own
+    `successors.json` may be missing (an older bank): then it gives nothing. A file named with
+    `--successors` must read."""
+    path = successors or os.path.join(root, SUCCESSORS_FILE)
+    confirmed = read_successors(path) if successors or os.path.isfile(path) else {}
+    central, one_set_only = read_checks(checks) if checks else ({}, [])
+    merged = {**central, **confirmed}
+    counts = {"confirmed": len(confirmed), "checks": len(set(central) - set(confirmed))}
+    return merged, counts, [t for t in one_set_only if _key(t) not in confirmed]
 
 
 def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
@@ -215,7 +283,8 @@ def main(argv=None):
     s.add_argument("--date", help="the window ends on this day (default: today)")
     s.add_argument("--out", required=True)
     p = sub.add_parser("lapse", help="lapse the claims of superseded guideline editions")
-    p.add_argument("--successors", required=True)
+    p.add_argument("--successors", help="default: successors.json at the bank's root")
+    p.add_argument("--checks", help="clinical-cme's templates/guideline_checks.json")
     p.add_argument("--date", required=True, help="YYYY-MM-DD")
     p.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -238,11 +307,13 @@ def main(argv=None):
                 fh.write("\n")
             print(json.dumps(printed))
             return 0
-        found = read_successors(args.successors)
+        found, counts, one_set_only = gather_successors(args.root, args.successors, args.checks)
         out = lapse(args.root, found, args.date, args.dry_run)
     except ValueError as e:
         print("audit: %s" % e, file=sys.stderr)
         return 2
+    out["successors"] = counts
+    out["one_set_only"] = one_set_only
     out["dry_run"] = args.dry_run
     out["date"] = args.date
     print(json.dumps(out, indent=1))
