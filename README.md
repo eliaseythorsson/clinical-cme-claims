@@ -20,6 +20,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   `lapse` lapses the recommendation and threshold claims of a guideline with a new edition: one
   the owner confirmed (`successors.json`) or one the central guideline checks found superseded in
   every set (`--checks`; FORMAT.md, "The weekly audit")
+- `empty/<DOMAIN>/<sub-topic>.jsonl`: the decision points a passage pass left with no claim of
+  their own, with the hashes of their sources' files, so that the next passes leave them until
+  a document changes or eight weeks pass (clinical-cme#549; FORMAT.md, "Points left empty")
 - `successors.json`: the newer editions the owner has confirmed, old tag and new tag, added only
   in a session with him (clinical-cme#517)
 - `tools/build_queue.py`: the signing page's queue, the claims waiting for a physician, most used
