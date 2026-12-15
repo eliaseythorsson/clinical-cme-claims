@@ -124,11 +124,16 @@ class Queue(unittest.TestCase):
             "Reassess the flange within fifteen minutes.",
             "Reassess the flange within sixty minutes.",
             "Reassess the flange within ninety minutes.",
+            # a unit by its form or in other letters, after a name; no name after `the 2000`
+            "Refit when the reading reaches WCK 2000 pg/mL in adults.",
+            "Offer adults Sprocketol 2000 MG at night.",
+            "Aim for the 2000 target in widget carriers.",
         ]
         passes = [
             "WS 2023 recommends sprocket therapy for a first widget failure.",
             "The 2021 WS guideline recommends a refit for a cracked flange.",
             "The Widget Society 2023 consensus strongly recommends a refit.",
+            "The 2021 MS guideline recommends a refit for a cracked flange.",
         ]
         self.bank(
             [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
