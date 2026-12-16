@@ -200,6 +200,8 @@ class Queue(unittest.TestCase):
             ("Refit when the widget level 3x is reached.", 2025),
             ("Refit in toxin 500 wear.", 2025),
             ("Refit in CKD 30 wear.", 2025),
+            ("Give sprocket toxin 2,500 once.", 2025),
+            ("Keep the class 1/2000 ratio.", 2025),
             ("Follow statement 2000 of the widget text.", 2025),
             ("Offer adults five millimoles of sprocketol.", 2025),
             ("Offer adults three doses of sprocketol.", 2025),

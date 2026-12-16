@@ -161,8 +161,12 @@ CLAIM_LAPSES = {
 # is a label only beside a word of CLAIM_LEVEL_WORD or straight after a bracket (`evidence level
 # 3`, `(level 1-2)`, `level 3 evidence`), `factor 5` only after a word of CLAIM_FACTOR_BEFORE or
 # before one of CLAIM_FACTOR_AFTER (`clotting factor 8`, `factor 5 deficiency`); `level 9 is
-# reached`, `factor 5.` and `lead 2` are figures. Not covered: a value up to 13 straight after
-# `step` or `part` (`step 9 of the count` is a label by its form).
+# reached`, `factor 5.` and `lead 2` are figures. A part of a label's number has one or two
+# digits (`statement 3.2.1`, `Table 4.12`, `NYHA 3-4`): `toxin 2,500`, `tier 1,000` and `class
+# 1/2000` are figures. Not covered: a value up to 13 straight after `step` or `part` (`step 9 of
+# the count` is a label by its form); a value after `level` in a bracket or beside a word of
+# the level or factor lists (`(level 5)`, `quality level 9`, `factor 10 loss`); a value within
+# its label word's size, also with a decimal (`CKD 4`, `toxin 2.5`, `CKD 12.5`).
 # A digit with `k` or `x` is a number, not a name or a label (#627): `2k units`, `level 3x`,
 # `phase 2k`.
 # On the bank at 2c188d2 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
@@ -221,7 +225,7 @@ CLAIM_FACTOR_AFTER = (
     r"|antibod(?:y|ies)|mutation)"
 )
 CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
-CLAIM_LABEL_PARTS = r"(?:[.,/-]\d+)*"
+CLAIM_LABEL_PARTS = r"(?:[.,/-]\d{1,2})*"  # 3.2.1, 1-2; not 2,500 or 1/2000
 CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
