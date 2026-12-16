@@ -412,6 +412,66 @@ class Checksums(Bank):
         out, refusals = self.merge([sub])
         self.assertIn("checksum", self.whole(refusals)[sub["path"]])
 
+    def test_the_legacy_door_opens_only_for_a_plain_version(self):
+        """The door is read from `engine`, a field the submitter writes, so it takes exactly
+        three plain numbers with dots (ASCII digits, no leading zero, at most six digits each)
+        and nothing before, after or instead: a slip that leaves a trailing character or line
+        end, digits of another script that `int` would read as 8.13.0, or a number long enough
+        to stop the merge, is refused like any engine that is not one."""
+        for n, engine in enumerate(["8.13.0", "8.9.2", "0.0.0", "7.100.3", "8.12.999999"]):
+            with self.subTest(taken=engine):
+                sub = submission(n, R1, readings=[reading("b1", R1)])
+                sub["data"]["engine"] = engine
+                out, refusals = self.merge([sub])
+                self.assertEqual((refusals, out["unchecked"]), ([], 1))
+        not_versions = [
+            "8.13.0x",
+            "8.13.0\n",
+            "8.13.0\r\n",
+            "8.13.0 ",
+            " 8.13.0",
+            "x8.13.0",
+            "8.13.0.1",
+            "8.13",
+            "8..0",
+            "8.13.-1",
+            "+8.13.0",
+            "8.1_3.0",
+            "\u0668.13.0",  # an Arabic-Indic 8
+            "8.\uff11\uff13.0",  # a fullwidth 13
+            "8.13.\u0966",  # a Devanagari 0
+            "08.13.0",
+            "8.013.0",
+            "8.13.00",
+            "8.13." + "0" * 5000,
+            "8.12." + "9" * 5000,
+            "8.12.1234567",
+        ]
+        for n, engine in enumerate(not_versions):
+            with self.subTest(refused=engine[:20]):
+                sub = submission(100 + n, R2, readings=[reading("b2", R2)])
+                sub["data"]["engine"] = engine
+                out, refusals = self.merge([sub])
+                self.assertIn("checksum: missing", self.whole(refusals)[sub["path"]])
+                self.assertEqual(len(refusals), 1)
+                self.assertEqual((out["readings"], out["unchecked"], out["written"]), (0, 0, []))
+
+    def test_a_null_checksum_is_not_a_missing_one_whatever_the_engine(self):
+        """No engine ever wrote `"checksum": null`: those up to 8.13.0 wrote no such field, later
+        ones write the sum. So a checksum that is there and empty is a document changed on the
+        way, also when it names an old engine: the legacy door is for the field's absence."""
+        for n, (engine, value) in enumerate(
+            (e, v) for e in ("8.13.0", "8.9.2", "8.14.0") for v in (None, "", "sha256:")
+        ):
+            with self.subTest(engine=engine, value=value):
+                sub = submission(n, R1, readings=[reading("b1", R1)])
+                sub["data"].update(engine=engine, checksum=value)
+                out, refusals = self.merge([sub])
+                why = self.whole(refusals)[sub["path"]]
+                self.assertIn("checksum: the document is not the one its engine wrote", why)
+                self.assertEqual((out["readings"], out["unchecked"], out["written"]), (0, 0, []))
+                self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [])
+
     def test_an_old_engine_that_sends_a_checksum_is_held_to_it(self):
         sub = self.summed(1, R1, engine="8.13.0", readings=[reading("b1", R1)])
         out, refusals = self.merge([sub])
