@@ -50,6 +50,35 @@ class Parity(unittest.TestCase):
         )
 
 
+EDITIONS = os.path.join(CHECKOUT, "passage_editions.py")
+EDITIONS_BEGIN = "# ==== COPY to clinical-cme-claims tools/audit.py: begin ====\n"
+EDITIONS_END = "# ==== COPY to clinical-cme-claims tools/audit.py: end ===="
+AUDIT_BEGIN = "# ==== COPY from clinical-cme passage_editions.py: begin ====\n"
+AUDIT_END = "# ==== COPY from clinical-cme passage_editions.py: end ===="
+
+
+def _section(path, begin, end):
+    text = read(path)
+    return text[text.index(begin) + len(begin) : text.index(end)].rstrip() + "\n"
+
+
+@unittest.skipUnless(
+    CHECKOUT and os.path.exists(EDITIONS) and EDITIONS_BEGIN in read(EDITIONS),
+    "CLINICAL_CME's passage_editions.py holds no readers to copy yet",
+)
+class SuccessorsParity(unittest.TestCase):
+    """The readers of the successors on record (clinical-cme#569): `lapse` and the passage pass
+    read successors.json and guideline_checks.json by one text, so the pass never follows an
+    edition the lapse of the same run did not apply."""
+
+    def test_the_lapses_readers_are_the_passage_passs_word_for_word(self):
+        self.assertEqual(
+            _section(os.path.join(ROOT, "tools", "audit.py"), AUDIT_BEGIN, AUDIT_END),
+            _section(EDITIONS, EDITIONS_BEGIN, EDITIONS_END),
+            "paste passage_editions.py's section into tools/audit.py between the COPY lines",
+        )
+
+
 PREPARED = os.path.join(SKILL, "scripts", "cme_engine", "prepared.py")
 
 

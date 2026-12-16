@@ -136,10 +136,18 @@ def _key(tag):
     return check._claim_title({"source": tag})
 
 
+# The two readers below are a copy, word for word, of the section between the COPY lines of
+# passage_editions.py in eliaseythorsson/clinical-cme, so that the passage pass follows the
+# successors this lapse applies (clinical-cme#561, #569). Change them there first, then paste
+# them here; tests/test_parity.py compares the two. `_key` above is this file's own.
+# ==== COPY from clinical-cme passage_editions.py: begin ====
+SUCCESSOR_KEYS = frozenset(("tag", "successor", "confirmed"))
+
+
 def read_successors(path):
-    """{normalised old tag: (old tag, successor)} from a successors file; ValueError when the
-    file is not a list of {"tag", "successor"} (and, if given, "confirmed": a date) with plain,
-    different tags, or a tag has two successors."""
+    """{tag key: (tag, successor)} of a successors file, the owner's rows. ValueError, naming
+    the file, when it cannot be read or is not a list of {"tag", "successor"[, "confirmed":
+    YYYY-MM-DD]} with non-empty tags, or a tag is its own successor or has two."""
     try:
         with open(path, encoding="utf-8") as fh:
             rows = json.load(fh)
@@ -149,47 +157,56 @@ def read_successors(path):
         raise ValueError("%s is not a list" % path)
     found = {}
     for n, row in enumerate(rows, 1):
-        if not isinstance(row, dict) or not {"tag", "successor"} <= set(row) <= {
-            "tag",
-            "successor",
-            "confirmed",
-        }:
-            raise ValueError('entry %d is not {"tag", "successor"[, "confirmed"]}' % n)
+        if not isinstance(row, dict) or not {"tag", "successor"} <= set(row) <= SUCCESSOR_KEYS:
+            raise ValueError('%s: entry %d is not {"tag", "successor"[, "confirmed"]}' % (path, n))
         tag, new = row["tag"], row["successor"]
         if not all(isinstance(x, str) and x.strip() for x in (tag, new)):
-            raise ValueError("entry %d: tag and successor must be non-empty text" % n)
+            raise ValueError("%s: entry %d: tag and successor must be non-empty text" % (path, n))
         if "confirmed" in row:
             try:
-                parse_date(row["confirmed"])
-            except ValueError as e:
-                raise ValueError("entry %d: confirmed: %s" % (n, e)) from None
+                datetime.datetime.strptime(str(row["confirmed"]), "%Y-%m-%d")
+            except ValueError:
+                raise ValueError(
+                    "%s: entry %d: confirmed: %r is not a date YYYY-MM-DD"
+                    % (path, n, row["confirmed"])
+                ) from None
         key, new_key = _key(tag), _key(new)
         if key == new_key:
-            raise ValueError("entry %d: a tag is its own successor" % n)
+            raise ValueError("%s: entry %d: a tag is its own successor" % (path, n))
         if key in found and _key(found[key][1]) != new_key:
-            raise ValueError("entry %d: %r has two successors" % (n, tag))
+            raise ValueError("%s: entry %d: %r has two successors" % (path, n, tag))
         found[key] = (tag, new)
     return found
 
 
 def read_checks(path):
-    """({normalised tag: (tag, successor)}, [tags superseded in one set only]) from clinical-cme's
+    """({tag key: (tag, successor)}, [tags superseded in one set only]) of clinical-cme's
     `guideline_checks.json`. A tag is taken only when every set holding a record of it says
-    `superseded` and names a successor: a new edition is one everywhere, while a guideline more
-    appropriate for one region replaces the tag in that set alone. The successor is the first
-    set's. ValueError when the file cannot be read or is not that file."""
+    `superseded` and names a successor that is not blank: a new edition is one everywhere, while
+    a guideline more appropriate for one region replaces the tag in that set alone. The
+    successor is the first set's; a tag that is its own successor is not taken. ValueError,
+    naming the file, when it cannot be read or is not that file: an object whose `sets` is an
+    object of sets, each with a list `records` of objects with a non-empty `tag`."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-        sets = data["sets"]
-        records = [(name, r) for name in sets for r in sets[name]["records"]]
-        seen = {}
-        for _name, r in records:
-            tag, new = r["tag"], r.get("superseded_by")
+    except (OSError, ValueError) as e:
+        raise ValueError("cannot read %s: %s" % (path, type(e).__name__)) from e
+    sets = data.get("sets") if isinstance(data, dict) else None
+    if not isinstance(sets, dict):
+        raise ValueError('%s has no "sets" object' % path)
+    seen = {}
+    for name, group in sets.items():
+        records = group.get("records") if isinstance(group, dict) else None
+        if not isinstance(records, list):
+            raise ValueError('%s: set %r has no "records" list' % (path, name))
+        for n, r in enumerate(records, 1):
+            tag = r.get("tag") if isinstance(r, dict) else None
+            if not isinstance(tag, str) or not tag.strip():
+                raise ValueError("%s: set %r, record %d has no tag" % (path, name, n))
+            new = r.get("superseded_by")
             over = r.get("status") == "superseded" and isinstance(new, str) and bool(new.strip())
             seen.setdefault(_key(tag), []).append((tag, new if over else None))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        raise ValueError("cannot read %s: %s" % (path, type(e).__name__)) from e
     found, one_set_only = {}, []
     for key, rows in seen.items():
         news = [new for _tag, new in rows if new]
@@ -200,6 +217,9 @@ def read_checks(path):
         elif _key(news[0]) != key:
             found[key] = (rows[0][0], news[0])
     return found, sorted(one_set_only)
+
+
+# ==== COPY from clinical-cme passage_editions.py: end ====
 
 
 def gather_successors(root=B.ROOT, successors=None, checks=None):

@@ -372,7 +372,13 @@ class Lapse(Base):
     def test_a_checks_file_that_is_not_one_is_refused(self):
         before = self.snapshot()
         path = os.path.join(self.root, "guideline_checks.json")
-        for bad in ("{", "[]", '{"sets": {"International": {"records": [{"status": "current"}]}}}'):
+        for bad in (
+            "{",
+            "[]",
+            '{"sets": []}',  # clinical-cme#569: read as no sets before
+            '{"sets": {"International": {"records": [{"status": "current"}]}}}',
+            '{"sets": {"International": {"records": [{"tag": " "}]}}}',
+        ):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(bad)
             self.assertEqual(self.lapse("--checks", path)[0], 2, bad)
