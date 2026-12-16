@@ -163,7 +163,8 @@ CLAIM_LAPSES = {
 # before one of CLAIM_FACTOR_AFTER (`clotting factor 8`, `factor 5 deficiency`); `level 9 is
 # reached`, `factor 5.` and `lead 2` are figures. Not covered: a value up to 13 straight after
 # `step` or `part` (`step 9 of the count` is a label by its form).
-# A digit with `k` or `x` is a number, not a name (#627): `2k units`, `level 3x`.
+# A digit with `k` or `x` is a number, not a name or a label (#627): `2k units`, `level 3x`,
+# `phase 2k`.
 # On the bank at 2c188d2 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
 # threshold claims and flags 54 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
@@ -252,7 +253,7 @@ CLAIM_NOT_FIGURE = [
         + (r"(?=\s+" + CLAIM_LEVEL_WORD + r"\b)")
         + (r"|\b" + CLAIM_FACTOR_BEFORE + r"\s+factor\s+" + CLAIM_LABEL_SMALL)
         + (r"|\bfactor\s+" + CLAIM_LABEL_SMALL + r"(?=\s+" + CLAIM_FACTOR_AFTER + r"\b)")
-        + r")(?![.,/-]?\d)(?!\s*"
+        + r")(?![.,/-]?\d)(?![kKxX]\b)(?!\s*"
         + CLAIM_QUANTITY_NEXT
         + r")",
         re.I,
