@@ -165,9 +165,28 @@ sub-topic at a time. A bank that does not check clean is refused before anything
 claim's `checked` stays the day it was checked; the commit dates the lapse). `--dry-run` writes
 nothing.
 
+## Points left empty
+
+The passage pass of clinical-cme (`passage_claims.py`, `docs/passage-claims-pass.md`) records
+each decision point whose reader finished and wrote no claim of its own, so that its weekly
+`select` does not take the point again every week for nothing (clinical-cme#549). One file a
+sub-topic, beside its claims: `empty/<DOMAIN>/<sub-topic>.jsonl`, one point a line:
+
+    {"point": "RHEUM-01b#2", "date": "2026-12-20", "tries": 1,
+     "sources": {"<a tag the decision names>": "<the hash of the library's file for it>", "<another>": null}}
+
+`date` is the day of the last pass that left it empty and `tries` how many passes did; each
+source is a tag the point's decision names, with the 16-hex hash of the file the library read
+for it (the newest edition on record), or null when the library held none. `select` leaves the
+point for eight weeks after `date`, or until a source's file changes (another hash, a source
+added, a new edition on record, or the decision naming other sources). A point left empty a
+second time goes on the owner's list in the weekly report. The weekly run writes the record in
+one PR, "Passage claims w<date>: points left empty", with auto-merge on; a point that later gets
+a claim of its own is taken out of it. Ids, tags and hashes only: never a guideline's wording.
+
 ## The check
 
-    python3 check.py                       every bank file under claims/ and readings/
+    python3 check.py                       every bank file under claims/, readings/ and empty/
     python3 check.py --submission FILE... [--readings FILE...] [--submitted-today N]
                                            a submission (claims of any points, readings)
 
@@ -176,4 +195,7 @@ statement over 500 characters, markup or a link, text that addresses a model, an
 sub-topic or a decision point number the sub-topic does not have, an anchor over 12 words, a
 reading of no claim of its sub-topic, by the round that wrote the claim or twice from one round,
 and in a submission a standing above `checked`, a signature, more than 1 MB or more than 300 a
-submitter a day. The workflow runs it, with its tests, on every pull request.
+submitter a day. In `empty/` it refuses an entry without exactly its four fields, a point that
+is not a numbered decision point of the file's sub-topic or comes twice, a date that is not
+YYYY-MM-DD or is after today (UTC: it would hold the point with nothing to stop it), `tries` under 1, and a source that is not plain text or whose hash is not 16 hex
+digits or null. The workflow runs it, with its tests, on every pull request.

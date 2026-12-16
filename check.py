@@ -5,7 +5,7 @@
 """The claims bank's check (eliaseythorsson/clinical-cme#400, #421). Standard library only,
 Python 3.8+.
 
-    python3 check.py                      every bank file under claims/ and readings/
+    python3 check.py                      every bank file under claims/, readings/ and empty/
     python3 check.py PATH...              these bank files, or the bank files in these folders
     python3 check.py --submission [FILE...] [--readings FILE...] [--submitted-today N]
                                           one submitter's submission: claims of any points,
@@ -25,8 +25,11 @@ claims/<DOMAIN>/<sub-topic>.jsonl. A reading (readings/<DOMAIN>/<sub-topic>.json
 submission's) must read a claim of the bank's file of its sub-topic, name its round as an
 anonymous hash, not be by the round that wrote the claim, come once a round, and say what it read
 when it disagrees. A submission over 1 MB, or one that takes its submitter past 300 claims and
-readings in a day, is refused whole. FORMAT.md says the same in words. Exit 0 when nothing is
-wrong, 1 when anything is, 2 on a usage error.
+readings in a day, is refused whole. An entry of the record of points a passage pass left empty
+(empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have exactly its four fields, a
+numbered decision point of the file's sub-topic once, a date not after today (UTC), tries 1 or
+more, and sources: each tag as plain text with its file's hash (16 hex) or null. FORMAT.md says
+the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
 fields" up to "what a round may do" (the format, the entry check, the bank's files, readings, a
@@ -38,6 +41,7 @@ tests/test_parity.py compares the two (the workflow checks out clinical-cme for 
 
 import argparse
 import copy
+import datetime
 import ipaddress
 import json
 import os
@@ -1138,20 +1142,129 @@ def cut_points(blueprint_path, commit, out=POINTS_FILE):
     return points
 
 
+# ---------------------------------------------------------------- points left empty
+#
+# The passage pass (clinical-cme's passage_claims.py, issue #549) records here each decision point
+# whose reader finished and wrote no claim of its own, so that its weekly `select` does not take
+# the point again every week for nothing: one file per sub-topic beside its claims,
+# empty/<DOMAIN>/<sub-topic>.jsonl, a point a line: {"point": "RHEUM-01b#2", "date": the day of
+# the pass, "tries": how many passes left it empty, "sources": {each tag its decision names: the
+# hash of the library's file read for it (16 hex), or null when the library had none}}. `select`
+# leaves the point for eight weeks, or until a document of its sources changes (another hash).
+# Ids, tags and hashes only: nothing of a guideline's wording.
+EMPTY_FOLDER = "empty"
+EMPTY_FIELDS = ("point", "date", "tries", "sources")
+EMPTY_TAG_MAX = 200
+EMPTY_SHA_RE = re.compile(r"^[0-9a-f]{16}$")
+EMPTY_POINT_RE = re.compile(
+    r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)#([1-9][0-9]*)$"
+)  # CLAIM_POINT_RE's, numbered
+
+
+def utc_today():
+    """Today's date in UTC, the day the weekly run writes into the record."""
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def bank_empty_path(point):
+    """The record's file of a point's sub-topic: empty/RHEUM/RHEUM-01b.jsonl for RHEUM-01b#2."""
+    return EMPTY_FOLDER + bank_path(point)[len(BANK_FOLDER) :]
+
+
+def empty_entry_problems(entry, points=None):
+    """What is wrong with one entry of the record of points left empty, as a list of lines."""
+    if not isinstance(entry, dict):
+        return ["an entry is a JSON object"]
+    if set(entry) != set(EMPTY_FIELDS):
+        return ["fields: point, date, tries, sources, and nothing else"]
+    out = []
+    point = entry["point"]
+    match = EMPTY_POINT_RE.match(point) if isinstance(point, str) else None
+    if not match:
+        out.append("point: one decision point of a sub-topic, such as RHEUM-01b#2")
+    elif points is not None:
+        sid, number = match.group(1), int(match.group(2))
+        if sid not in points:
+            out.append("point %s is not a sub-topic of the blueprint" % sid)
+        elif isinstance(points, dict) and number > points[sid]:
+            out.append(
+                "point %s is not a decision point of the blueprint: %s has %d"
+                % (point, sid, points[sid])
+            )
+    date = entry["date"]
+    good = isinstance(date, str) and bool(CLAIM_DATE_RE.match(date))
+    try:
+        good = good and bool(datetime.datetime.strptime(date, "%Y-%m-%d"))
+    except ValueError:
+        good = False
+    if not good:
+        out.append("date: YYYY-MM-DD, the day of the pass")
+    elif datetime.datetime.strptime(date, "%Y-%m-%d").date() > utc_today():
+        # it would hold the point until eight weeks after that day, with nothing to stop it
+        out.append("date: after today (UTC); the record holds the day of a pass that ran")
+    tries = entry["tries"]
+    if isinstance(tries, bool) or not isinstance(tries, int) or tries < 1:
+        out.append("tries: a whole number, 1 or more")
+    sources = entry["sources"]
+    if not isinstance(sources, dict) or not sources:
+        out.append("sources: the tags the decision names, each with its file's hash or null")
+        return out
+    for tag, sha in sources.items():
+        if not _claim_string(tag):
+            out.append("sources: a tag is text")
+            continue
+        if len(tag) > EMPTY_TAG_MAX:
+            out.append("sources: a tag over %d characters" % EMPTY_TAG_MAX)
+        out.extend(_claim_text_problems("sources: %s" % tag[:40], tag))
+        if sha is not None and not (isinstance(sha, str) and EMPTY_SHA_RE.match(sha)):
+            out.append("sources: the hash of %s's file is 16 hex digits, or null" % tag[:40])
+    return out
+
+
+def read_empty_file(text, points=None, point=None):
+    """(entries, problems) of a file of the record; `point`: the file's sub-topic."""
+    entries, problems, seen = [], [], set()
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError as e:
+            problems.append("line %d: not JSON (%s)" % (n, e))
+            continue
+        found = empty_entry_problems(entry, points)
+        mine = entry.get("point") if isinstance(entry, dict) else None
+        if isinstance(mine, str) and point is not None and claim_subtopic(mine) != point:
+            found.append("point %s in the file of %s" % (mine, point))
+        if isinstance(mine, str):
+            if mine in seen:
+                found.append("point %s twice in one file" % mine)
+            seen.add(mine)
+        problems.extend("line %d: %s" % (n, p) for p in found)
+        if not found:
+            entries.append(entry)
+    return entries, problems
+
+
 def bank_file_point(path, root):
-    """(folder, point, problem): the folder (claims or readings) and sub-topic a bank file is
-    for, by its place under claims/ or readings/."""
+    """(folder, point, problem): the folder (claims, readings or empty) and sub-topic a bank
+    file is for, by its place under claims/, readings/ or empty/."""
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
     parts = rel.split("/")
-    folders = (BANK_FOLDER, BANK_READINGS_FOLDER)
+    folders = (BANK_FOLDER, BANK_READINGS_FOLDER, EMPTY_FOLDER)
     if len(parts) != 3 or parts[0] not in folders or not parts[2].endswith(".jsonl"):
         return (
             None,
             None,
-            "a bank file is claims/<DOMAIN>/<sub-topic>.jsonl or readings/<DOMAIN>/<sub-topic>.jsonl",
+            "a bank file is claims/<DOMAIN>/<sub-topic>.jsonl, readings/<DOMAIN>/<sub-topic>.jsonl"
+            " or empty/<DOMAIN>/<sub-topic>.jsonl",
         )
     folder, point = parts[0], parts[2][: -len(".jsonl")]
-    where = bank_path(point) if folder == BANK_FOLDER else bank_readings_path(point)
+    where = {
+        BANK_FOLDER: bank_path,
+        BANK_READINGS_FOLDER: bank_readings_path,
+        EMPTY_FOLDER: bank_empty_path,
+    }[folder](point)
     if where != rel:
         return folder, point, "the file of %s belongs at %s" % (point, where)
     return folder, point, None
@@ -1255,6 +1368,8 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0)
             continue
         if folder == BANK_FOLDER:
             found_items, found = read_bank_file(text, points=points, point=point)
+        elif folder == EMPTY_FOLDER:
+            found_items, found = read_empty_file(text, points=points, point=point)
         else:
             claims = bank_claims(root, point, points, cache)
             if claims is None:
@@ -1299,12 +1414,12 @@ def main(argv=None):
             args.paths, submission=True, readings=args.readings, today=args.submitted_today
         )
     else:
-        default = [os.path.join(HERE, f) for f in (BANK_FOLDER, BANK_READINGS_FOLDER)]
+        default = [os.path.join(HERE, f) for f in (BANK_FOLDER, BANK_READINGS_FOLDER, EMPTY_FOLDER)]
         paths = args.paths or [p for p in default if os.path.isdir(p)]
         problems, count = check(paths)
     for line in problems:
         print(line)
-    print("%d claims and readings read; %d problems" % (count, len(problems)))
+    print("%d claims, readings and points left empty read; %d problems" % (count, len(problems)))
     return 1 if problems else 0
 
 
