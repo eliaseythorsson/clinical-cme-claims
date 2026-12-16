@@ -27,9 +27,9 @@ anonymous hash, not be by the round that wrote the claim, come once a round, and
 when it disagrees. A submission over 1 MB, or one that takes its submitter past 300 claims and
 readings in a day, is refused whole. An entry of the record of points a passage pass left empty
 (empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have exactly its four fields, a
-numbered decision point of the file's sub-topic once, a date, tries 1 or more, and sources: each
-tag as plain text with its file's hash (16 hex) or null. FORMAT.md says the same in words. Exit 0 when nothing is
-wrong, 1 when anything is, 2 on a usage error.
+numbered decision point of the file's sub-topic once, a date not after today (UTC), tries 1 or
+more, and sources: each tag as plain text with its file's hash (16 hex) or null. FORMAT.md says
+the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
 fields" up to "what a round may do" (the format, the entry check, the bank's files, readings, a
@@ -1107,7 +1107,6 @@ def claims_reduce(bank, action, clinicians=(), points=None):
 
     return _bank_refuse(bank, "no action %s." % kind)
 
-
 # ==== COPY from clinical-cme cme_engine/claims_format.py: end ====
 
 
@@ -1162,6 +1161,11 @@ EMPTY_POINT_RE = re.compile(
 )  # CLAIM_POINT_RE's, numbered
 
 
+def utc_today():
+    """Today's date in UTC, the day the weekly run writes into the record."""
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
 def bank_empty_path(point):
     """The record's file of a point's sub-topic: empty/RHEUM/RHEUM-01b.jsonl for RHEUM-01b#2."""
     return EMPTY_FOLDER + bank_path(point)[len(BANK_FOLDER) :]
@@ -1195,6 +1199,9 @@ def empty_entry_problems(entry, points=None):
         good = False
     if not good:
         out.append("date: YYYY-MM-DD, the day of the pass")
+    elif datetime.datetime.strptime(date, "%Y-%m-%d").date() > utc_today():
+        # it would hold the point until eight weeks after that day, with nothing to stop it
+        out.append("date: after today (UTC); the record holds the day of a pass that ran")
     tries = entry["tries"]
     if isinstance(tries, bool) or not isinstance(tries, int) or tries < 1:
         out.append("tries: a whole number, 1 or more")

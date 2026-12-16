@@ -197,5 +197,5 @@ reading of no claim of its sub-topic, by the round that wrote the claim or twice
 and in a submission a standing above `checked`, a signature, more than 1 MB or more than 300 a
 submitter a day. In `empty/` it refuses an entry without exactly its four fields, a point that
 is not a numbered decision point of the file's sub-topic or comes twice, a date that is not
-YYYY-MM-DD, `tries` under 1, and a source that is not plain text or whose hash is not 16 hex
+YYYY-MM-DD or is after today (UTC: it would hold the point with nothing to stop it), `tries` under 1, and a source that is not plain text or whose hash is not 16 hex
 digits or null. The workflow runs it, with its tests, on every pull request.
