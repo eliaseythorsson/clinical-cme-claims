@@ -177,6 +177,11 @@ CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
     r"|participants|screened)"
 )
+# What claim_figures takes out, in this order. The first two are parts of a name and leave a
+# space, so that a unit still follows its number; from the third on a break is left instead, so
+# that what stood on either side of what was taken out stays apart (`12 WS 2023 adults` is no
+# count of adults, `step WS 2023 30` no step 30).
+CLAIM_NAME_PATTERNS = 2
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
@@ -239,8 +244,8 @@ CLAIM_NOT_CUT = re.compile(
 def claim_figures(statement):
     """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words."""
     s = statement or ""
-    for rx in CLAIM_NOT_FIGURE:
-        s = rx.sub(" ", s)
+    for i, rx in enumerate(CLAIM_NOT_FIGURE):
+        s = rx.sub(" " if i < CLAIM_NAME_PATTERNS else " ; ", s)
     return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(CLAIM_SPELLED_FIGURE.findall(statement or ""))
 
 

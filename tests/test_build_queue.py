@@ -129,6 +129,7 @@ class Queue(unittest.TestCase):
             "Offer adults Sprocketol 2000 MG at night.",
             "Aim for the 2000 target in widget carriers.",
             "Give adults Sprocketol 2000 IU guideline doses.",
+            "Give 12 WS 2023 adults a refit.",
         ]
         passes = [
             "WS 2023 recommends sprocket therapy for a first widget failure.",
