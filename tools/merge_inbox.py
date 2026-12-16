@@ -3,8 +3,8 @@
 """The nightly merge of the claims inbox into the bank (eliaseythorsson/clinical-cme#426, ADR
 0033). Standard library only, Python 3.8+.
 
-    python3 tools/merge_inbox.py DUMP.json [--refusals OUT.json] [--today YYYY-MM-DD]
-                                 [--no-resolve]
+    python3 tools/merge_inbox.py DUMP.json [--refusals OUT.json] [--state STATE.json]
+                                 [--at RUN_AT] [--no-resolve]
 
 DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
 
@@ -42,7 +42,10 @@ the dump, never the submission's own `created`), else the run's day.
 
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
-signatures handled, check problems). Exit 0 when the bank checks clean, 1 when it does not (open
+signatures handled, check problems, and `retry`: the paths refused whole for their checksum).
+With `--state` (the inbox page's `state/merged` as the job read it: a missing file, or null, on
+the first night) the summary also holds `next_state`, what the job writes back once the merge is
+in the bank (`next_state`, below). Exit 0 when the bank checks clean, 1 when it does not (open
 no pull request then), 2 on a usage error."""
 
 import argparse
@@ -63,6 +66,7 @@ SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine", "checks
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
+MERGED_IDS_MAX = 2000  # the paths `state/merged` keeps as handled; the oldest go first
 
 
 def now():
@@ -115,6 +119,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "unchecked": 0,
         "signed": 0,
         "refused": 0,
+        "retry": [],
     }
 
     def refuse(where, reason):
@@ -134,6 +139,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         why, unchecked = B.checksum_problem(data)  # as it was sent, before anything is changed
         if why:
             refuse(path, "refused whole: " + why)
+            out["retry"].append(path)  # read again next run, never handled (clinical-cme#577)
             continue
         claims, readings = data.get("claims") or [], data.get("readings") or []
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
@@ -241,6 +247,30 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     return out, refusals
 
 
+def next_state(state, summary, at):
+    """The inbox page's `state/merged` after a run whose merge reached the bank (clinical-cme
+    #577): `last` the run's time; `merged_ids` the old ids, then every submission the run
+    handled, the last MERGED_IDS_MAX kept; `retry` the paths the run refused for their checksum.
+
+    A submission refused for its checksum is never handled: its path stays out of `merged_ids`
+    and goes into `retry`, which the next run reads whatever the document's `updatedAt`. So a
+    submitter's re-post to the same path is merged, and so is a document the job itself copied
+    wrongly into the dump (the page's copy unchanged, so `updatedAt` alone would never bring it
+    back); a document that really does not match is refused again, once a run, until it is
+    mended or removed from the page. A path no longer on the page leaves `retry` by itself."""
+    state = state if isinstance(state, dict) else {}
+    retry = [str(p) for p in summary.get("retry") or []]
+    ids = [str(p) for p in state.get("merged_ids") or []]
+    ids += [str(p) for p in summary.get("submissions") or []]
+    seen, kept = set(retry), []
+    for path in reversed(ids):  # the last copy of a path is the one kept, in its place
+        if path not in seen:
+            seen.add(path)
+            kept.append(path)
+    kept.reverse()
+    return {"last": at, "merged_ids": kept[-MERGED_IDS_MAX:], "retry": retry}
+
+
 def _signature(bank, data, points, resolver, cache):
     """(bank, why refused or None, sub-topic) after one signature."""
     action, cid, point, at = (
@@ -300,6 +330,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Merge the claims inbox into the bank.")
     parser.add_argument("dump", help="the inbox's new submissions and signatures, as JSON")
     parser.add_argument("--refusals", help="write the refusals here, as a JSON list")
+    parser.add_argument(
+        "--state", help="the inbox page's state/merged as read (JSON); adds next_state"
+    )
+    parser.add_argument("--at", help="the run's time (RUN_AT), ISO; default now")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     parser.add_argument(
         "--no-resolve", action="store_true", help="skip the DNS check (tests only, never the job)"
@@ -312,8 +346,22 @@ def main(argv=None):
         parser.error("cannot read %s: %s" % (args.dump, e))
     if not isinstance(dump, dict):
         parser.error("the dump is a JSON object with submissions and signatures")
+    if args.at is not None and not check.CLAIM_AT_RE.match(args.at):
+        parser.error("--at: an ISO time, as RUN_AT")
+    state = None
+    if args.state and os.path.exists(args.state):  # missing: the first night
+        try:
+            with open(args.state, encoding="utf-8") as fh:
+                state = json.load(fh)
+        except (OSError, ValueError) as e:
+            parser.error("cannot read %s: %s" % (args.state, e))
+        if state is not None and not isinstance(state, dict):
+            parser.error("the state is state/merged's data, a JSON object (or null)")
     resolver = (lambda host: ["93.184.216.34"]) if args.no_resolve else B.resolve
-    out, refusals = merge(dump, root=args.root, resolver=resolver)
+    at = args.at or now()
+    out, refusals = merge(dump, root=args.root, resolver=resolver, at=at)
+    if args.state:
+        out["next_state"] = next_state(state, out, at)
     if args.refusals:
         with open(args.refusals, "w", encoding="utf-8") as fh:
             json.dump(refusals, fh, ensure_ascii=False, indent=1)

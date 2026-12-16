@@ -108,9 +108,12 @@ round sends it once the round is saved, never when it is prepared (clinical-cme#
 engine's file into a database call (`db_write`; the write that takes a file by its path,
 `db_write_files`, works only on a page its user owns, so only for the bank's owner here), so
 the engine adds `checksum` and the merge refuses whole a submission that does not match it: one
-changed character or a dropped line, and nothing of it is filed. A refusal is final: the
-submission's path is then handled and not read again (clinical-cme#577), also when the slip
-was the merge job's own copying. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
+changed character or a dropped line, and nothing of it is filed. Such a refusal is not final
+(clinical-cme#577): the path stays out of `state/merged`'s `merged_ids` and goes into its
+`retry`, which the next run reads again whatever the document's `updatedAt`. So a submission
+posted again to the same path, mended, is merged, and so is one the merge job itself copied
+wrongly (the page's copy unchanged); one that really does not match is refused, and logged,
+once a run until it is mended or removed from the page. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
 keys sorted, no spaces and non-ASCII escaped (Python: `json.dumps(body, sort_keys=True,
 separators=(",", ":"), ensure_ascii=True)`); a field left out reads as null, `claims` and
 `readings` as empty. `tools/bank.py` (`submission_checksum`) and clinical-cme's engine compute

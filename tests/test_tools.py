@@ -379,7 +379,50 @@ class Checksums(Bank):
                 self.assertEqual(list(self.claims()), ["b1", "b2"])
                 self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [])
                 self.assertEqual(out["written"], [])
-                self.assertEqual(out["submissions"], [sub["path"]])  # handled: not read again
+                self.assertEqual(out["submissions"], [sub["path"]])
+                self.assertEqual(out["retry"], [sub["path"]])  # read again (clinical-cme#577)
+
+    def test_a_submission_refused_for_its_checksum_is_read_again_and_merged(self):
+        """clinical-cme#577: the refused path stays out of `merged_ids` and goes into `retry`,
+        so the next run reads it whatever its `updatedAt`: a re-post to the same path, or the
+        same document copied right by the job this time, is merged then."""
+        good = self.summed(1, R1, claims=[claim("n1")], readings=[reading("b1", R1)])
+        other = self.summed(2, R2, readings=[reading("b2", R2)])
+        slipped = json.loads(json.dumps(good))
+        slipped["data"]["claims"][0]["anchor"] = "widgets are tuned weakly"
+        state = {"last": "2026-12-14T02:00:00Z", "merged_ids": ["inbox/u_old/submissions/s0"]}
+        out, _ = self.merge([slipped, other])
+        self.assertEqual(out["retry"], [good["path"]])
+        state = merge_inbox.next_state(state, out, AT)
+        self.assertEqual(state["last"], AT)
+        self.assertEqual(state["merged_ids"], ["inbox/u_old/submissions/s0", other["path"]])
+        self.assertEqual(state["retry"], [good["path"]])
+        # the same slip again (a document that really does not match): refused, still retried
+        out, refusals = self.merge([slipped])
+        self.assertIn("checksum", self.whole(refusals)[good["path"]])
+        state = merge_inbox.next_state(state, out, "2026-12-16T02:00:00Z")
+        self.assertEqual(state["retry"], [good["path"]])
+        self.assertNotIn(good["path"], state["merged_ids"])
+        # the intact document at the same path: merged, and handled from then on
+        out, refusals = self.merge([good])
+        self.assertEqual(refusals, [])
+        self.assertEqual((out["claims"], out["readings"], out["retry"]), (1, 1, []))
+        self.assertIn("n1", self.claims())
+        state = merge_inbox.next_state(state, out, "2026-12-17T02:00:00Z")
+        self.assertEqual(state["retry"], [])
+        self.assertEqual(state["merged_ids"][-1], good["path"])
+
+    def test_next_state_keeps_the_last_ids_once_each(self):
+        old = {"merged_ids": ["p%d" % i for i in range(merge_inbox.MERGED_IDS_MAX)]}
+        out = {"submissions": ["p0", "new", "bad"], "retry": ["bad"]}
+        state = merge_inbox.next_state(old, out, AT)
+        self.assertEqual(len(state["merged_ids"]), merge_inbox.MERGED_IDS_MAX)
+        self.assertEqual(state["merged_ids"][-2:], ["p0", "new"])
+        self.assertEqual(state["merged_ids"][0], "p2")  # p1 the oldest left out, p0 moved on
+        self.assertEqual(state["retry"], ["bad"])
+        # the first night: no state at all
+        first = merge_inbox.next_state(None, {"submissions": ["a"], "retry": []}, AT)
+        self.assertEqual(first, {"last": AT, "merged_ids": ["a"], "retry": []})
 
     def test_a_refused_submission_does_not_count_towards_its_submitters_day(self):
         bad = self.summed(1, R1, claims=[claim("x%d" % i) for i in range(200)])
@@ -636,6 +679,21 @@ class Demote(Bank):
         )
         with open(refused, encoding="utf-8") as fh:
             self.assertIn("https", json.load(fh)[0]["reason"])
+        # with the state: the next one in the summary (a missing file is the first night)
+        for state in (None, {"last": None, "merged_ids": ["inbox/u_bo/submissions/s9"]}):
+            state_file = os.path.join(self.root, "state%s.json" % (state is None))
+            if state is not None:
+                with open(state_file, "w", encoding="utf-8") as fh:
+                    json.dump(state, fh)
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                code = merge_inbox.main(
+                    [path, "--state", state_file, "--at", AT, "--root", self.root, "--no-resolve"]
+                )
+            self.assertEqual(code, 0)
+            nxt = json.loads(printed.getvalue())["next_state"]
+            self.assertEqual(nxt["last"], AT)
+            self.assertEqual(nxt["merged_ids"][-1], "inbox/u_anna/submissions/s1")
+            self.assertEqual(nxt["retry"], [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(demote.main(["--root", self.root]), 0)
         self.assertTrue(check.load_points())
