@@ -190,7 +190,7 @@ CLAIM_QUANTITY_WORD = (
     r"|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
     r"|or\s+(?:more|less|fewer|above|below|higher|lower|greater))"
 )
-CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|statement|update|standards)\b"
+CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|update|standards)\b"
 CLAIM_YEAR_WORD = (
     r"(?:guidelines?|consensus|statement|update|standards|position|global|international"
     r"|systematic)\b"
@@ -203,6 +203,9 @@ CLAIM_QUANTITY_NEXT = (
     r"(?i:" + CLAIM_UNIT_SYMBOL + r"|" + CLAIM_QUANTITY_WORD + r")\b)"
 )
 CLAIM_YEAR = r"(?P<year>(?:19|20)\d\d)\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
+# `statement` before a year (#627): a name as the words above are, but what follows the year is
+# read in any case of letters, as it is after a label word (`statement 2000 WS/GS` is a figure).
+CLAIM_YEAR_STATEMENT = r"statement\b(?=\s+(?:19|20)\d\d\b(?!\s*(?i:" + CLAIM_QUANTITY_NEXT + r")))"
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
@@ -233,8 +236,12 @@ CLAIM_NOT_FIGURE = [
         r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")(?![kKxX]\b)[A-Za-z]+\w*"
     ),
     re.compile(  # an edition's year after a name: WS 2023, Widget Society 2023, guideline 2024
-        r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b" + CLAIM_YEAR_WORD_BEFORE + r")"
-        r"\s+" + CLAIM_YEAR
+        r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b"
+        + CLAIM_YEAR_WORD_BEFORE
+        + r"|\b"
+        + CLAIM_YEAR_STATEMENT
+        + r")\s+"
+        + CLAIM_YEAR
     ),
     re.compile(  # an edition's year before a name: the 2021 WS guideline, (2020 European ...
         r"(?:\b(?:[Tt]he|[Aa]n?|[Ii]ts|[Tt]heir|own)\s+|\(\s*)"
