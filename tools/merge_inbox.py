@@ -9,12 +9,16 @@
 DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
 
     {"submissions": [{"path": "inbox/<submitter>/submissions/<id>", "updatedAt": "<the
-                      database's time>", "data": {round, created, claims, readings, engine}},
+                      database's time>", "data": {round, created, claims, readings, engine,
+                      checksum}},
                      ...],
      "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at}},
                      ...]}
 
 Every submission, oldest `created` first: refused whole when it is not of the format's shape,
+when it does not match its checksum (clinical-cme#498: it reached the inbox retyped, so one
+changed character refuses all of it; one without a checksum is taken only from an engine that
+wrote none, up to 8.13.0, and counted `unchecked`: bank.checksum_problem),
 over 1 MB, or past 300 claims and readings from its submitter on its day (counted over the dump,
 by the database's day: below);
 each claim then enters with standing checked, `round` set from the submission's (the entry check
@@ -55,7 +59,7 @@ import bank as B  # noqa: E402 -- tools/bank.py, beside this file
 from bank import check  # noqa: E402
 
 OWNER = "owner"
-SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine")
+SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine", "checksum")
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
@@ -108,6 +112,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "passed_over": 0,
         "titled": 0,
         "dropped_readings": 0,
+        "unchecked": 0,
         "signed": 0,
         "refused": 0,
     }
@@ -126,6 +131,10 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         if why:
             refuse(path, "refused whole: " + why)
             continue
+        why, unchecked = B.checksum_problem(data)  # as it was sent, before anything is changed
+        if why:
+            refuse(path, "refused whole: " + why)
+            continue
         claims, readings = data.get("claims") or [], data.get("readings") or []
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
         stamp = sub.get("updatedAt")  # the database's time, not the submitter's word
@@ -138,6 +147,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             refuse(path, "refused whole: " + "; ".join(refused))
             continue
         day_counts[day] = day_counts.get(day, 0) + len(claims) + len(readings)
+        out["unchecked"] += 1 if unchecked else 0
         reasons, rnd = [], data.get("round")
         for claim in claims:
             if isinstance(claim, dict) and rnd:
