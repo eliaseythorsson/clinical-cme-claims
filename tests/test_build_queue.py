@@ -188,6 +188,48 @@ class Queue(unittest.TestCase):
             sorted(["w%d" % i for i in range(len(waits))] + ["n0"]),
         )
 
+    def test_the_figure_forms_of_issue_627_wait(self):
+        """clinical-cme#627: the source's year after a second name, a value too large for its
+        label word or straight after level or factor, a digit with k or x, spelled amounts."""
+        waits = [
+            ("WS 2023 recommends Sprocketol 2023 once.", 2023),
+            ("Refit when the widget level 9 is reached.", 2025),
+            ("Keep the sprocket factor 5.", 2025),
+            ("Hold the widget level 4-6.", 2025),
+            ("Offer adults 2k units of sprocketol.", 2025),
+            ("Refit when the widget level 3x is reached.", 2025),
+            ("Refit in toxin 500 wear.", 2025),
+            ("Refit in CKD 30 wear.", 2025),
+            ("Give sprocket toxin 2,500 once.", 2025),
+            ("Keep the class 1/2000 ratio.", 2025),
+            ("Follow statement 2000 of the widget text.", 2025),
+            ("Offer adults five millimoles of sprocketol.", 2025),
+            ("Offer adults three doses of sprocketol.", 2025),
+            ("Offer adults half a tablet of sprocketol.", 2025),
+            ("Refit the gizmo after a thousand turns.", 2025),
+            ("Reassess the flange an hour later.", 2025),
+        ]
+        passes = [
+            ("WS 2023 prefers a refit; WS 2023 also prefers a recount.", 2023),
+            ("Refit in grade 3 wear of type 16 (evidence level 3), as Table 14 sets out.", 2025),
+            ("Refit in factor 5 Leiden wear at Step 2 of the widget ladder.", 2025),
+            ("Give the 4AT to adults a second time.", 2025),
+        ]
+        self.bank(
+            [
+                claim("w%d" % i, kind="recommendation", statement=st, source=source(year))
+                for i, (st, year) in enumerate(waits)
+            ]
+            + [
+                claim("p%d" % i, kind="recommendation", statement=st, source=source(year))
+                for i, (st, year) in enumerate(passes)
+            ]
+        )
+        q = signing_queue.build(self.root, now="2026-12-16T00:00:00Z")
+        self.assertEqual(
+            sorted(e["id"] for e in q["claims"]), sorted("w%d" % i for i in range(len(waits)))
+        )
+
     def test_most_read_first_and_every_reading_without_its_round(self):
         self.bank(
             [claim("a", kind="dose"), claim("b", kind="dose"), claim("c", standing="contested")],
