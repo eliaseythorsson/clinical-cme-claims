@@ -16,20 +16,28 @@ are and let `tools/merge_inbox.py` decide.
 ## Steps
 
 1. Note the time now in UTC as `RUN_AT` (ISO, e.g. `2026-12-15T02:00:00Z`).
-2. On the inbox page: `db_get` `state/merged`, with `as_file` where the tool offers it, and keep
-   its version. Write its data, exactly as returned, to `state.json` in the folder the bank is
-   cloned into at step 5 (step 7's `../state.json`, outside the clone), with a script that reads
-   the saved result, so that its up to 2000 paths do not pass through your own words. Only when
-   `db_get` says the document does not exist (the first night) does the file hold `null`, and
-   nothing else. `state/merged` is `{"last", "merged_ids", "retry"}`; a state written before
-   clinical-cme#577 has no `retry`, which reads as empty (the script takes it as it is).
+2. On the inbox page: `db_get` `state/merged`, with `as_file` where the tool offers it, and every
+   part of it (follow `nextCursor` until there is none); keep its version. Write its data, the
+   document itself and not the answer around it, exactly as returned, to `state.json` in the
+   folder the bank is cloned into at step 5 (step 7's `../state.json`, outside the clone), with
+   a script that reads the saved result, so that its up to 2000 paths do not pass through your
+   own words. `state/merged` is `{"last", "merged_ids"}` and, from clinical-cme#577 on,
+   `retry`; a state without `retry` reads as empty (the script takes it as it is).
+   - `db_get` answers `exists: false` both when the document is missing and when it cannot be
+     read, so you cannot tell a first night from a fault: never treat it as the first night and
+     never write a state of your own. Run no further step but 10, with one refusal
+     `{"submission": "nightly <RUN_AT>", "reason": "state/merged could not be read: nothing
+     merged", "at": RUN_AT}`, then 13. The first night is the owner's: he seeds `state/merged`
+     once with `{"last": null, "merged_ids": []}` (`FORMAT.md`).
 3. On the inbox page: `db_list` `inbox` (every page of it), then for each submitter document
    `db_list` `inbox/<its id>/submissions` (every page), saved with `as_file` where offered. Keep,
    once each, every submission whose path (`inbox/<id>/submissions/<doc id>`) is a key of
    `retry`, whatever its `updatedAt` (a submission refused for its checksum is read again:
    clinical-cme#577), and every one whose path is not in `merged_ids` and whose `updatedAt` is
    after `last` (all of them when `last` is null). Do this choice with a script over the saved
-   files and `state.json` where you can.
+   files and `state.json` where you can, and check that every key of `retry` that is on the
+   page is in the dump: one left out leaves `retry` for good (the summary's `retry_unread`
+   names it; step 13 reports it).
 4. On the signing page: `db_list` `signatures` (every page) and keep those whose `updatedAt` is
    after `last`. Read no other collection or file of the signing page: private comments and
    source passages live there and must never leave it.
@@ -53,7 +61,7 @@ are and let `tools/merge_inbox.py` decide.
      in it) and run again once.
    - Exit 2, an error that names the state (a missing `state.json`, or one that is not
      `state/merged`'s data): write `../state.json` again from step 2's saved `db_get` result,
-     once, and run again. Never write `null` or an empty state to get past it: that would
+     once, and run again. Never write a state of your own to get past it: that would
      rewrite `merged_ids` with this run's paths only. If it still fails: open no pull request;
      go to step 10 with one refusal `{"submission": "nightly <RUN_AT>", "reason": "the state
      could not be read: <the error>", "at": RUN_AT}` added, and do not update `state/merged`.
@@ -77,13 +85,19 @@ are and let `tools/merge_inbox.py` decide.
     `db_write`: `last` RUN_AT, `merged_ids` the old ids and every submission the run handled
     (the last 2000), `retry` the paths refused for their checksum with the runs that refused
     them; they stay out of `merged_ids` so that the next run reads them again, until the fourth
-    refusal, after which the path is handled (its refusal says so).
+    refusal, after which the path is handled (its refusal says so). **If the write is refused**
+    (the version changed, or the document exists): do not read it again and do not resend,
+    whatever the tool's answer suggests, since that could put one run's paths over the whole
+    list. `db_write` one refusal `{"submission": "nightly <RUN_AT>", "reason": "state/merged
+    changed or exists: not written", "at": RUN_AT}` as `refusals/<RUN_AT digits>-state` and go
+    to step 13; the next run starts from the page's state.
 12. Republish the signing page's queue: `git pull` on main, then, if `tools/build_queue.py` exists,
     `python3 tools/build_queue.py --merged-through <RUN_AT> > ../queue.json` and publish it to the
     signing page with `publish_files` (patch mode, the file as `data/queue.json` only, base
     version from `get_artifact`).
 13. Stop. Report in three lines: submissions and signatures read, merged (claims, readings,
     signatures), refused (how many; how many of them for a checksum that did not match: `retry`,
-    read again next run, and `retry_ended`, refused for the last time) and `unchecked`
+    read again next run; `retry_ended`, refused for the last time; and `retry_unread`, by
+    count) and `unchecked`
     (submissions without a checksum, from an engine that wrote none), and the pull request's
     number. No claim text.

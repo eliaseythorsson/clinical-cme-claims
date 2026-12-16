@@ -393,7 +393,7 @@ class Checksums(Bank):
         state = {"last": "2026-12-14T02:00:00Z", "merged_ids": ["inbox/u_old/submissions/s0"]}
         out, _ = self.merge([slipped, other, slipped])  # twice in one dump: once in retry
         self.assertEqual(out["retry"], [good["path"]])
-        state, ended = merge_inbox.next_state(state, out, AT)
+        state, ended, _ = merge_inbox.next_state(state, out, AT)
         self.assertEqual((state["last"], ended), (AT, []))
         self.assertEqual(state["merged_ids"], ["inbox/u_old/submissions/s0", other["path"]])
         self.assertEqual(state["retry"], {good["path"]: 1})
@@ -401,7 +401,7 @@ class Checksums(Bank):
         # the same slip again (a document that really does not match): refused, still retried
         out, refusals = self.merge([slipped])
         self.assertIn("checksum", self.whole(refusals)[good["path"]])
-        state, ended = merge_inbox.next_state(state, out, "2026-12-16T02:00:00Z")
+        state, ended, _ = merge_inbox.next_state(state, out, "2026-12-16T02:00:00Z")
         self.assertEqual((state["retry"], ended), ({good["path"]: 2}, []))
         self.assertNotIn(good["path"], state["merged_ids"])
         # the intact document at the same path: merged, and handled from then on
@@ -409,33 +409,61 @@ class Checksums(Bank):
         self.assertEqual(refusals, [])
         self.assertEqual((out["claims"], out["readings"], out["retry"]), (1, 1, []))
         self.assertIn("n1", self.claims())
-        state, ended = merge_inbox.next_state(state, out, "2026-12-17T02:00:00Z")
+        state, ended, _ = merge_inbox.next_state(state, out, "2026-12-17T02:00:00Z")
         self.assertEqual((state["retry"], ended), ({}, []))
         self.assertEqual(state["merged_ids"][-1], good["path"])
 
     def test_a_path_refused_in_retry_runs_runs_is_handled_at_last(self):
         bad = self.summed(1, R1, readings=[reading("b1", R1)])
         bad["data"]["created"] = "2026-12-14T20:00:01Z"
-        state = None  # the first night
+        state = {"last": None, "merged_ids": []}  # the first night, as the owner seeds it
         for run in range(1, merge_inbox.RETRY_RUNS + 1):
             out, _ = self.merge([bad])
-            state, ended = merge_inbox.next_state(state, out, AT)
+            state, ended, _ = merge_inbox.next_state(state, out, AT)
             if run < merge_inbox.RETRY_RUNS:
                 self.assertEqual((state["retry"], ended), ({bad["path"]: run}, []))
                 self.assertNotIn(bad["path"], state["merged_ids"])
         self.assertEqual((state["retry"], ended), ({}, [bad["path"]]))
         self.assertEqual(state["merged_ids"], [bad["path"]])
 
+    def test_the_last_refusal_from_the_command_line(self):
+        """A path refused in its RETRY_RUNS-th run: the command line logs its last refusal, at
+        the run's time, counts it, and hands the path (steps 10, 11 and 13 rely on all three)."""
+        bad = self.summed(1, R1, readings=[reading("b1", R1)])
+        bad["data"]["created"] = "2026-12-14T20:00:01Z"
+        later = "2030-01-02T03:04:05Z"
+        files = {n: os.path.join(self.root, n + ".json") for n in ("dump", "state", "ref")}
+        state = {"last": AT, "merged_ids": [], "retry": {bad["path"]: merge_inbox.RETRY_RUNS - 1}}
+        for name, data in (("dump", {"submissions": [bad]}), ("state", state)):
+            with open(files[name], "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+        argv = [files["dump"], "--refusals", files["ref"], "--state", files["state"]]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = merge_inbox.main(argv + ["--at", later, "--root", self.root, "--no-resolve"])
+        self.assertEqual(code, 0)
+        out = json.loads(printed.getvalue())
+        with open(files["ref"], encoding="utf-8") as fh:
+            refusals = json.load(fh)
+        self.assertEqual([r["submission"] for r in refusals], [bad["path"]] * 2)
+        self.assertIn("checksum", refusals[0]["reason"])
+        self.assertIn("in %d runs" % merge_inbox.RETRY_RUNS, refusals[1]["reason"])
+        self.assertEqual({r["at"] for r in refusals}, {later})
+        self.assertEqual((out["refused"], out["retry_ended"]), (2, [bad["path"]]))
+        self.assertEqual(out["next_state"]["retry"], {})
+        self.assertEqual(out["next_state"]["merged_ids"], [bad["path"]])
+
     def test_next_state_keeps_the_last_ids_once_each(self):
         old = {"merged_ids": ["p%d" % i for i in range(merge_inbox.MERGED_IDS_MAX)]}
         out = {"submissions": ["p0", "new", "bad"], "retry": ["bad"]}
-        state, _ = merge_inbox.next_state(old, out, AT)
+        state, _, unread = merge_inbox.next_state(dict(old, last=None, retry={"gone": 2}), out, AT)
+        self.assertEqual(unread, ["gone"])  # a retry path the run did not read is named
         self.assertEqual(len(state["merged_ids"]), merge_inbox.MERGED_IDS_MAX)
         self.assertEqual(state["merged_ids"][-2:], ["p0", "new"])
         self.assertEqual(state["merged_ids"][0], "p2")  # p1 the oldest left out, p0 moved on
         self.assertEqual(state["retry"], {"bad": 1})
-        # the first night: no state at all
-        first, _ = merge_inbox.next_state(None, {"submissions": ["a"], "retry": []}, AT)
+        # the first night: the state the owner seeds
+        seed = {"last": None, "merged_ids": []}
+        first, _, _ = merge_inbox.next_state(seed, {"submissions": ["a"], "retry": []}, AT)
         self.assertEqual(first, {"last": AT, "merged_ids": ["a"], "retry": {}})
 
     def test_a_refused_submission_does_not_count_towards_its_submitters_day(self):
@@ -698,8 +726,9 @@ class Demote(Bank):
         next_file = os.path.join(self.root, "next.json")
         later = "2030-01-02T03:04:05Z"
         old = {"last": None, "merged_ids": ["inbox/u_bo/submissions/s9"]}
-        # the first night is a file holding null; then a state of before #577 (no retry)
-        for state in (None, old, dict(old, retry={"inbox/u_bo/submissions/s8": 1})):
+        # the first night is the seeded state; then a state of before #577 (no retry)
+        seed = {"last": None, "merged_ids": []}
+        for state in (seed, old, dict(old, retry={"inbox/u_bo/submissions/s8": 1})):
             with open(state_file, "w", encoding="utf-8") as fh:
                 json.dump(state, fh)
             argv = [path, "--refusals", refused, "--state", state_file, "--state-out", next_file]
@@ -712,21 +741,30 @@ class Demote(Bank):
             self.assertEqual(nxt["last"], later)
             self.assertEqual(nxt["merged_ids"][-1], "inbox/u_anna/submissions/s1")
             self.assertEqual(nxt["retry"], {})  # s8 is not on the page any longer
+            unread = ["inbox/u_bo/submissions/s8"] if "retry" in state else []
+            self.assertEqual(json.loads(printed.getvalue())["retry_unread"], unread)
             with open(refused, encoding="utf-8") as fh:
                 self.assertEqual({r["at"] for r in json.load(fh)}, {later})
         # a state that is missing or damaged is refused (exit 2), never read as the first night
         damaged = [
+            None,  # no longer the first night: only the seeded state is
             [],
+            {},
+            {"last": AT},
+            {"merged_ids": []},
+            {"exists": True, "version": 7, "updatedAt": AT},  # the database's envelope
+            {"data": {"last": AT, "merged_ids": []}},  # a wrapper around the data
+            {"last": AT, "merged_ids": [], "version": 7},
             "inbox/u/submissions/s1",
-            {"merged_ids": "inbox/u/submissions/s1"},
-            {"merged_ids": {"inbox/u/submissions/s1": 1}},
-            {"merged_ids": [None, ["x"]]},
-            {"retry": ["inbox/u/submissions/s1"]},
-            {"retry": {"inbox/u/submissions/s1": True}},
-            {"retry": {"inbox/u/submissions/s1": 0}},
-            {"retry": {"inbox/u/submissions/s1": merge_inbox.RETRY_RUNS}},
-            {"retry": {"inbox/u/submissions/s1": "1"}},
-            {"last": 5},
+            dict(seed, merged_ids="inbox/u/submissions/s1"),
+            dict(seed, merged_ids={"inbox/u/submissions/s1": 1}),
+            dict(seed, merged_ids=[None, ["x"]]),
+            dict(seed, retry=["inbox/u/submissions/s1"]),
+            dict(seed, retry={"inbox/u/submissions/s1": True}),
+            dict(seed, retry={"inbox/u/submissions/s1": 0}),
+            dict(seed, retry={"inbox/u/submissions/s1": merge_inbox.RETRY_RUNS}),
+            dict(seed, retry={"inbox/u/submissions/s1": "1"}),
+            dict(seed, last=5),
         ]
         for state in [False] + damaged:  # False: no file at all
             with self.subTest(state=state):

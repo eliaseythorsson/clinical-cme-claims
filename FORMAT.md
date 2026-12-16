@@ -115,11 +115,15 @@ again whatever the document's `updatedAt`. So a submission posted again to the s
 mended, is merged, and so is one the merge job itself copied wrongly (the page's copy
 unchanged). One that really does not match is refused and logged again each run, and in the
 fourth run (`RETRY_RUNS` in `tools/merge_inbox.py`) it is handled with a last refusal and not
-read again; a path no longer on the page leaves `retry` by itself. `state/merged` reaches the
-merge as a file: `null` on the first night only; a missing file, or a state whose `merged_ids`
-is not a list of paths or whose `retry` is not such an object, stops the merge (exit 2), so a
-state the job failed to save can never shrink `merged_ids`. A state written before #577 has no
-`retry`, which reads as empty.
+read again; a path the run did not read (no longer on the page) leaves `retry` and is named in
+the summary's `retry_unread`. `state/merged` reaches the merge as a file, and must be
+`{last, merged_ids}` with, from #577 on, `retry`: a missing file, a state without `last` or
+`merged_ids` or with another field, `merged_ids` not a list of paths, or `retry` not such an
+object stops the merge (exit 2), so a state the job failed to read or save can never shrink
+`merged_ids` to one run's paths. The job never writes a first state: the inbox page's database
+answers alike for a missing document and one it cannot read, so the owner seeds `state/merged`
+once with `{"last": null, "merged_ids": []}`, and a run that finds none merges nothing. A state
+written before #577 has no `retry`, which reads as empty; the job's next write adds it.
 
 The checksum is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
 keys sorted, no spaces and non-ASCII escaped (Python: `json.dumps(body, sort_keys=True,
