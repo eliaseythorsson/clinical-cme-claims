@@ -3,8 +3,8 @@
 """The nightly merge of the claims inbox into the bank (eliaseythorsson/clinical-cme#426, ADR
 0033). Standard library only, Python 3.8+.
 
-    python3 tools/merge_inbox.py DUMP.json [--refusals OUT.json] [--today YYYY-MM-DD]
-                                 [--no-resolve]
+    python3 tools/merge_inbox.py DUMP.json [--refusals OUT.json] [--state STATE.json
+                                 [--state-out NEXT.json]] [--at RUN_AT] [--no-resolve]
 
 DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
 
@@ -42,7 +42,14 @@ the dump, never the submission's own `created`), else the run's day.
 
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
-signatures handled, check problems). Exit 0 when the bank checks clean, 1 when it does not (open
+signatures handled, check problems, and `retry`: the paths refused whole for their checksum).
+With `--state` (a file holding the inbox page's `state/merged` data as the job read it; the
+first night is the state the owner seeds, `{"last": null, "merged_ids": []}`, never a missing
+file or document, so a state the job failed to read or save cannot shrink `merged_ids` to one
+run's paths) the summary also holds `next_state`, what the job writes back once the merge is in
+the bank (`next_state`, below), and `--state-out` writes it alone to a file. A missing file, or
+a state that is not `{last, merged_ids[, retry]}` with `merged_ids` a list of paths and `retry`
+an object of paths and run counts, is refused (exit 2). Exit 0 when the bank checks clean, 1 when it does not (open
 no pull request then), 2 on a usage error."""
 
 import argparse
@@ -63,6 +70,8 @@ SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine", "checks
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
+MERGED_IDS_MAX = 2000  # the paths `state/merged` keeps as handled; the oldest go first
+RETRY_RUNS = 4  # runs a path refused for its checksum is read in before it is handled
 
 
 def now():
@@ -115,6 +124,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "unchecked": 0,
         "signed": 0,
         "refused": 0,
+        "retry": [],
     }
 
     def refuse(where, reason):
@@ -134,6 +144,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         why, unchecked = B.checksum_problem(data)  # as it was sent, before anything is changed
         if why:
             refuse(path, "refused whole: " + why)
+            if path not in out["retry"]:  # read again next run, not handled (clinical-cme#577)
+                out["retry"].append(path)
             continue
         claims, readings = data.get("claims") or [], data.get("readings") or []
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
@@ -241,6 +253,74 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     return out, refusals
 
 
+STATE_FIELDS = ("last", "merged_ids", "retry")
+
+
+def state_problem(state):
+    """Why `state` is not the inbox page's `state/merged` data, or None. A damaged state is
+    refused, never read as empty: it would rewrite `merged_ids` with one run's paths. Every
+    state ever written holds `last` and `merged_ids`, so a state without either (an empty
+    object, the database's envelope, a wrapper around the data) is not one."""
+    if not isinstance(state, dict):
+        return "the state is state/merged's data, a JSON object"
+    if "last" not in state or "merged_ids" not in state:
+        return "the state's last and merged_ids are missing: not state/merged's data"
+    extra = sorted(set(state) - set(STATE_FIELDS))
+    if extra:
+        return "the state holds fields not of state/merged: %s" % ", ".join(extra)
+    last = state.get("last")
+    if last is not None and not (isinstance(last, str) and check.CLAIM_AT_RE.match(last)):
+        return "the state's last: an ISO time or null"
+    ids = state["merged_ids"]
+    if not (isinstance(ids, list) and all(isinstance(p, str) for p in ids)):
+        return "the state's merged_ids: a list of paths"
+    retry = state.get("retry", {})
+    if not (
+        isinstance(retry, dict)
+        and all(
+            type(n) is int and 1 <= n < RETRY_RUNS  # a bool is not a count
+            for n in retry.values()
+        )
+    ):
+        return "the state's retry: an object of paths and run counts, 1 to %d" % (RETRY_RUNS - 1)
+    return None
+
+
+def next_state(state, summary, at):
+    """(the inbox page's `state/merged` after a run whose merge reached the bank, the paths
+    refused for their checksum for the last time, the paths of `retry` the run did not read)
+    (clinical-cme#577). `state` has passed `state_problem`.
+
+    `last` is the run's time. A path the run refused for its checksum is not handled: it stays
+    out of `merged_ids` and goes into `retry` with the count of runs that refused it, and the
+    next run reads it whatever the document's `updatedAt`. So a submitter's re-post to the same
+    path is merged, and so is a document the job itself copied wrongly into the dump (the page's
+    copy unchanged, so `updatedAt` alone would never bring it back). A path refused in
+    RETRY_RUNS runs is handled then, with a last refusal, so a document that really does not
+    match is not read and logged for ever. A `retry` path the run did not read leaves `retry`
+    and is named (gone from the page, or left out of the dump by mistake: the job reports it).
+    `merged_ids` keeps the old ids, then every path the run handled, each once in its last
+    place, the last MERGED_IDS_MAX."""
+    before = state.get("retry") or {}
+    read = set(summary.get("submissions") or [])
+    unread = [p for p in before if p not in read]
+    retry, ended = {}, []
+    for path in summary.get("retry") or []:
+        runs = before.get(path, 0) + 1
+        if runs >= RETRY_RUNS:
+            ended.append(path)
+        else:
+            retry[path] = runs
+    ids = list(state.get("merged_ids") or []) + list(summary.get("submissions") or [])
+    seen, kept = set(retry), []
+    for path in reversed(ids):  # the last copy of a path is the one kept, in its place
+        if path not in seen:
+            seen.add(path)
+            kept.append(path)
+    kept.reverse()
+    return {"last": at, "merged_ids": kept[-MERGED_IDS_MAX:], "retry": retry}, ended, unread
+
+
 def _signature(bank, data, points, resolver, cache):
     """(bank, why refused or None, sub-topic) after one signature."""
     action, cid, point, at = (
@@ -300,6 +380,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Merge the claims inbox into the bank.")
     parser.add_argument("dump", help="the inbox's new submissions and signatures, as JSON")
     parser.add_argument("--refusals", help="write the refusals here, as a JSON list")
+    parser.add_argument(
+        "--state",
+        help="a file holding state/merged's data as read; adds next_state",
+    )
+    parser.add_argument("--state-out", help="with --state: write next_state alone here")
+    parser.add_argument("--at", help="the run's time (RUN_AT), ISO; default now")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     parser.add_argument(
         "--no-resolve", action="store_true", help="skip the DNS check (tests only, never the job)"
@@ -312,8 +398,38 @@ def main(argv=None):
         parser.error("cannot read %s: %s" % (args.dump, e))
     if not isinstance(dump, dict):
         parser.error("the dump is a JSON object with submissions and signatures")
+    if args.at is not None and not check.CLAIM_AT_RE.match(args.at):
+        parser.error("--at: an ISO time, as RUN_AT")
+    if args.state_out and not args.state:
+        parser.error("--state-out needs --state")
+    state = None
+    if args.state:  # a missing file is an error, never the first night
+        try:
+            with open(args.state, encoding="utf-8") as fh:
+                state = json.load(fh)
+        except (OSError, ValueError) as e:
+            parser.error("cannot read the state %s: %s" % (args.state, e))
+        why = state_problem(state)
+        if why:
+            parser.error(why)
     resolver = (lambda host: ["93.184.216.34"]) if args.no_resolve else B.resolve
-    out, refusals = merge(dump, root=args.root, resolver=resolver)
+    at = args.at or now()
+    out, refusals = merge(dump, root=args.root, resolver=resolver, at=at)
+    if args.state:
+        out["next_state"], ended, out["retry_unread"] = next_state(state, out, at)
+        for path in ended:
+            refusals.append(
+                {
+                    "submission": path,
+                    "reason": "refused for its checksum in %d runs: handled, not read again"
+                    % RETRY_RUNS,
+                    "at": at,
+                }
+            )
+        out["retry_ended"], out["refused"] = ended, len(refusals)
+        if args.state_out:
+            with open(args.state_out, "w", encoding="utf-8") as fh:
+                json.dump(out["next_state"], fh, ensure_ascii=False, indent=1)
     if args.refusals:
         with open(args.refusals, "w", encoding="utf-8") as fh:
             json.dump(refusals, fh, ensure_ascii=False, indent=1)

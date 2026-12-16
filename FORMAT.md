@@ -108,9 +108,24 @@ round sends it once the round is saved, never when it is prepared (clinical-cme#
 engine's file into a database call (`db_write`; the write that takes a file by its path,
 `db_write_files`, works only on a page its user owns, so only for the bank's owner here), so
 the engine adds `checksum` and the merge refuses whole a submission that does not match it: one
-changed character or a dropped line, and nothing of it is filed. A refusal is final: the
-submission's path is then handled and not read again (clinical-cme#577), also when the slip
-was the merge job's own copying. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
+changed character or a dropped line, and nothing of it is filed. Such a refusal is not final at once
+(clinical-cme#577): the path stays out of `state/merged`'s `merged_ids` and goes into its
+`retry` (an object of paths and the count of runs that refused them), which the next run reads
+again whatever the document's `updatedAt`. So a submission posted again to the same path,
+mended, is merged, and so is one the merge job itself copied wrongly (the page's copy
+unchanged). One that really does not match is refused and logged again each run, and in the
+fourth run (`RETRY_RUNS` in `tools/merge_inbox.py`) it is handled with a last refusal and not
+read again; a path the run did not read (no longer on the page) leaves `retry` and is named in
+the summary's `retry_unread`. `state/merged` reaches the merge as a file, and must be
+`{last, merged_ids}` with, from #577 on, `retry`: a missing file, a state without `last` or
+`merged_ids` or with another field, `merged_ids` not a list of paths, or `retry` not such an
+object stops the merge (exit 2), so a state the job failed to read or save can never shrink
+`merged_ids` to one run's paths. The job never writes a first state: the inbox page's database
+answers alike for a missing document and one it cannot read, so the owner seeds `state/merged`
+once with `{"last": null, "merged_ids": []}`, and a run that finds none merges nothing. A state
+written before #577 has no `retry`, which reads as empty; the job's next write adds it.
+
+The checksum is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
 keys sorted, no spaces and non-ASCII escaped (Python: `json.dumps(body, sort_keys=True,
 separators=(",", ":"), ensure_ascii=True)`); a field left out reads as null, `claims` and
 `readings` as empty. `tools/bank.py` (`submission_checksum`) and clinical-cme's engine compute
