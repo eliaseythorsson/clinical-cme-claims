@@ -391,38 +391,52 @@ class Checksums(Bank):
         slipped = json.loads(json.dumps(good))
         slipped["data"]["claims"][0]["anchor"] = "widgets are tuned weakly"
         state = {"last": "2026-12-14T02:00:00Z", "merged_ids": ["inbox/u_old/submissions/s0"]}
-        out, _ = self.merge([slipped, other])
+        out, _ = self.merge([slipped, other, slipped])  # twice in one dump: once in retry
         self.assertEqual(out["retry"], [good["path"]])
-        state = merge_inbox.next_state(state, out, AT)
-        self.assertEqual(state["last"], AT)
+        state, ended = merge_inbox.next_state(state, out, AT)
+        self.assertEqual((state["last"], ended), (AT, []))
         self.assertEqual(state["merged_ids"], ["inbox/u_old/submissions/s0", other["path"]])
-        self.assertEqual(state["retry"], [good["path"]])
+        self.assertEqual(state["retry"], {good["path"]: 1})
+        self.assertIsNone(merge_inbox.state_problem(state))
         # the same slip again (a document that really does not match): refused, still retried
         out, refusals = self.merge([slipped])
         self.assertIn("checksum", self.whole(refusals)[good["path"]])
-        state = merge_inbox.next_state(state, out, "2026-12-16T02:00:00Z")
-        self.assertEqual(state["retry"], [good["path"]])
+        state, ended = merge_inbox.next_state(state, out, "2026-12-16T02:00:00Z")
+        self.assertEqual((state["retry"], ended), ({good["path"]: 2}, []))
         self.assertNotIn(good["path"], state["merged_ids"])
         # the intact document at the same path: merged, and handled from then on
         out, refusals = self.merge([good])
         self.assertEqual(refusals, [])
         self.assertEqual((out["claims"], out["readings"], out["retry"]), (1, 1, []))
         self.assertIn("n1", self.claims())
-        state = merge_inbox.next_state(state, out, "2026-12-17T02:00:00Z")
-        self.assertEqual(state["retry"], [])
+        state, ended = merge_inbox.next_state(state, out, "2026-12-17T02:00:00Z")
+        self.assertEqual((state["retry"], ended), ({}, []))
         self.assertEqual(state["merged_ids"][-1], good["path"])
+
+    def test_a_path_refused_in_retry_runs_runs_is_handled_at_last(self):
+        bad = self.summed(1, R1, readings=[reading("b1", R1)])
+        bad["data"]["created"] = "2026-12-14T20:00:01Z"
+        state = None  # the first night
+        for run in range(1, merge_inbox.RETRY_RUNS + 1):
+            out, _ = self.merge([bad])
+            state, ended = merge_inbox.next_state(state, out, AT)
+            if run < merge_inbox.RETRY_RUNS:
+                self.assertEqual((state["retry"], ended), ({bad["path"]: run}, []))
+                self.assertNotIn(bad["path"], state["merged_ids"])
+        self.assertEqual((state["retry"], ended), ({}, [bad["path"]]))
+        self.assertEqual(state["merged_ids"], [bad["path"]])
 
     def test_next_state_keeps_the_last_ids_once_each(self):
         old = {"merged_ids": ["p%d" % i for i in range(merge_inbox.MERGED_IDS_MAX)]}
         out = {"submissions": ["p0", "new", "bad"], "retry": ["bad"]}
-        state = merge_inbox.next_state(old, out, AT)
+        state, _ = merge_inbox.next_state(old, out, AT)
         self.assertEqual(len(state["merged_ids"]), merge_inbox.MERGED_IDS_MAX)
         self.assertEqual(state["merged_ids"][-2:], ["p0", "new"])
         self.assertEqual(state["merged_ids"][0], "p2")  # p1 the oldest left out, p0 moved on
-        self.assertEqual(state["retry"], ["bad"])
+        self.assertEqual(state["retry"], {"bad": 1})
         # the first night: no state at all
-        first = merge_inbox.next_state(None, {"submissions": ["a"], "retry": []}, AT)
-        self.assertEqual(first, {"last": AT, "merged_ids": ["a"], "retry": []})
+        first, _ = merge_inbox.next_state(None, {"submissions": ["a"], "retry": []}, AT)
+        self.assertEqual(first, {"last": AT, "merged_ids": ["a"], "retry": {}})
 
     def test_a_refused_submission_does_not_count_towards_its_submitters_day(self):
         bad = self.summed(1, R1, claims=[claim("x%d" % i) for i in range(200)])
@@ -679,21 +693,57 @@ class Demote(Bank):
         )
         with open(refused, encoding="utf-8") as fh:
             self.assertIn("https", json.load(fh)[0]["reason"])
-        # with the state: the next one in the summary (a missing file is the first night)
-        for state in (None, {"last": None, "merged_ids": ["inbox/u_bo/submissions/s9"]}):
-            state_file = os.path.join(self.root, "state%s.json" % (state is None))
-            if state is not None:
-                with open(state_file, "w", encoding="utf-8") as fh:
-                    json.dump(state, fh)
+        # the refusals carry the run's time given by --at, not the clock's
+        state_file = os.path.join(self.root, "state.json")
+        next_file = os.path.join(self.root, "next.json")
+        later = "2030-01-02T03:04:05Z"
+        old = {"last": None, "merged_ids": ["inbox/u_bo/submissions/s9"]}
+        # the first night is a file holding null; then a state of before #577 (no retry)
+        for state in (None, old, dict(old, retry={"inbox/u_bo/submissions/s8": 1})):
+            with open(state_file, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
+            argv = [path, "--refusals", refused, "--state", state_file, "--state-out", next_file]
             with contextlib.redirect_stdout(io.StringIO()) as printed:
-                code = merge_inbox.main(
-                    [path, "--state", state_file, "--at", AT, "--root", self.root, "--no-resolve"]
-                )
+                code = merge_inbox.main(argv + ["--at", later, "--root", self.root, "--no-resolve"])
             self.assertEqual(code, 0)
             nxt = json.loads(printed.getvalue())["next_state"]
-            self.assertEqual(nxt["last"], AT)
+            with open(next_file, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh), nxt)
+            self.assertEqual(nxt["last"], later)
             self.assertEqual(nxt["merged_ids"][-1], "inbox/u_anna/submissions/s1")
-            self.assertEqual(nxt["retry"], [])
+            self.assertEqual(nxt["retry"], {})  # s8 is not on the page any longer
+            with open(refused, encoding="utf-8") as fh:
+                self.assertEqual({r["at"] for r in json.load(fh)}, {later})
+        # a state that is missing or damaged is refused (exit 2), never read as the first night
+        damaged = [
+            [],
+            "inbox/u/submissions/s1",
+            {"merged_ids": "inbox/u/submissions/s1"},
+            {"merged_ids": {"inbox/u/submissions/s1": 1}},
+            {"merged_ids": [None, ["x"]]},
+            {"retry": ["inbox/u/submissions/s1"]},
+            {"retry": {"inbox/u/submissions/s1": True}},
+            {"retry": {"inbox/u/submissions/s1": 0}},
+            {"retry": {"inbox/u/submissions/s1": merge_inbox.RETRY_RUNS}},
+            {"retry": {"inbox/u/submissions/s1": "1"}},
+            {"last": 5},
+        ]
+        for state in [False] + damaged:  # False: no file at all
+            with self.subTest(state=state):
+                if os.path.exists(state_file):
+                    os.remove(state_file)
+                if state is not False:
+                    with open(state_file, "w", encoding="utf-8") as fh:
+                        json.dump(state, fh)
+                argv = [path, "--state", state_file, "--root", self.root, "--no-resolve"]
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                    io.StringIO()
+                ) as err, self.assertRaises(SystemExit) as stop:
+                    merge_inbox.main(argv)
+                self.assertEqual(stop.exception.code, 2)
+                self.assertIn("state", err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            merge_inbox.main([path, "--state-out", next_file, "--root", self.root])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(demote.main(["--root", self.root]), 0)
         self.assertTrue(check.load_points())
