@@ -131,7 +131,8 @@ CLAIM_LAPSES = {
 # epidemiology. Such a claim needs a signature as a dose or threshold does, whatever its label,
 # so a mislabel by any writer (the passage pass, a round's author) cannot key a figure unsigned.
 # A figure is a number that is not part of a name (P2Y12, NG12, PCV20), an edition's year, a
-# section, a grade, a share of a population or a count, or a spelled-out duration or interval.
+# section, a label, a share of a population or a count, or a spelled-out duration, interval or
+# amount.
 # A number from 1900 to 2099 is an edition's year only beside a name (#557): after one (`WS 2023`,
 # `the Widget Society 2023`, `in March 2019`, `guideline 2024`) or, after `the`, `a`, `an`, `its`,
 # `their`, `own` or a bracket, before one (`the 2021 WS guideline`, `a 2025 systematic review`);
@@ -140,10 +141,20 @@ CLAIM_LAPSES = {
 # figure: `a dose of 2000`, `above 2000`. A name is a word with a capital letter after its first
 # letter, a capitalised word inside a sentence, or a word that names a document
 # (CLAIM_YEAR_WORD_BEFORE before the year, CLAIM_YEAR_WORD after it); a capital that only opens a
-# sentence, or one letter alone (vitamin D), is not one. Not covered: a bare number in that range
-# straight after such a name, with nothing after it that reads as a quantity, is still a year.
-# On the bank at 88e93fa (2026-12-15, 3,394 claims) it finds a figure in 95% of dose and of
-# threshold claims and flags 42 claims of the other kinds; trial_result and test_accuracy are
+# sentence, or one letter alone (vitamin D), is not one.
+# A claim's own source narrows the year further (#565): by form alone `Sprocketol 2000 once` and
+# `the AST 2000 threshold` cannot be told from `WS 2023 recommends`, so claim_figure_flag takes a
+# number out as a year only when it is the year of the claim's source, and takes none out when
+# the source has no year. An earlier edition named beside it (`its 2014 guideline`) is then a
+# figure: the safe side. Not covered: a dose or cut-off that equals its own source's year,
+# directly beside a name, with nothing after it that reads as a quantity.
+# A number after a word of CLAIM_LABEL_WORD (`type 2`, `grade 3`, `Table 4`) is a label, not a
+# figure, unless what follows it reads as a quantity (`level 5.5 mmol/L`, `factor 30 or lower`);
+# after a word of CLAIM_VALUE_WORD, which also stands before a value (`level`, `factor`, `step`,
+# `lead`, `part`), it is a label only as a whole number up to 13 (`level 3`, `factor 10`,
+# `step 2`). Not covered: a value up to 13 straight after such a word (`level 9 is reached`).
+# On the bank at 1321b56 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
+# threshold claims and flags 49 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
 CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
 # What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
@@ -175,7 +186,7 @@ CLAIM_QUANTITY_NEXT = (
     r"|(?![A-Z][A-Z/-]+\s+" + CLAIM_YEAR_WORD + r")"
     r"(?i:" + CLAIM_UNIT_SYMBOL + r"|" + CLAIM_QUANTITY_WORD + r")\b)"
 )
-CLAIM_YEAR = r"(?:19|20)\d\d\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
+CLAIM_YEAR = r"(?P<year>(?:19|20)\d\d)\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
@@ -186,6 +197,13 @@ CLAIM_FIGURE_SHARE = (
 # that what stood on either side of what was taken out stays apart (`12 WS 2023 adults` is no
 # count of adults, `step WS 2023 30` no step 30).
 CLAIM_NAME_PATTERNS = 2
+CLAIM_YEAR_PATTERNS = (2, 3)  # the two that take out an edition's year (group `year`)
+CLAIM_LABEL_WORD = (
+    r"(?:grades?|stages?|type|class(?:es)?|tables?|fig\.?|figure|LoE|phase|tier|statement|section"
+    r"|recommendation|chapter|NYHA|CKD|toxin|serogroups?|genotypes?|trisomy|chromosome)"
+)
+CLAIM_VALUE_WORD = r"(?:level|factor|step|lead|part)"
+CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
@@ -202,10 +220,16 @@ CLAIM_NOT_FIGURE = [
     ),
     re.compile(r"\b\d+(?:\.\d+){2,}\b"),  # a section, 1.7.4
     re.compile(r"\(\s*\d\s*,\s*[A-D]\s*\)|\(\s*[IVX]+\s*,\s*\d\s*\)"),  # a grade, (1, C), (III, 1)
-    re.compile(
-        r"\b(?:grades?|stages?|type|class(?:es)?|tables?|fig\.?|figure|level|LoE|phase|step|tier"
-        r"|statement|section|recommendation|chapter|part|NYHA|CKD|toxin|serogroups?|genotypes?"
-        r"|factor|trisomy|chromosome|lead)\s+\d+(?:[.,/-]\d+)*",
+    re.compile(  # a label: type 2, grade 3, Table 4, evidence level 3 (not level 30, level 5.5)
+        r"\b(?:" + CLAIM_LABEL_WORD + r"\s+\d+(?:[.,/-]\d+)*"
+        r"|"
+        + CLAIM_VALUE_WORD
+        + r"\s+"
+        + CLAIM_LABEL_SMALL
+        + r"(?:[/-]"
+        + CLAIM_LABEL_SMALL
+        + r")?)"
+        r"(?![.,/-]?\d)(?!\s*" + CLAIM_QUANTITY_NEXT + r")",
         re.I,
     ),
     re.compile(  # a share of a population, '20% of patients'
@@ -221,11 +245,17 @@ CLAIM_NOT_FIGURE = [
 CLAIM_WORD_NUM = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty"
-    r"|ninety|forty-eight|seventy-two|a few|several)"
+    r"|ninety|hundred|thousand|forty-eight|seventy-two|a few|several)"
+)
+CLAIM_SPELLED_UNIT = (
+    r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|units?|(?:milli|micro)?grams?"
+    r"|(?:milli)?lit(?:re|er)s?|tablets?|capsules?|puffs?|drops?)"
 )
 CLAIM_SPELLED_FIGURE = re.compile(
-    r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b"
-    % (CLAIM_WORD_NUM, CLAIM_WORD_NUM)
+    r"\b%s(?:\s+(?:to|or)\s+%s)?\s+%s\b"
+    % (CLAIM_WORD_NUM, CLAIM_WORD_NUM, CLAIM_SPELLED_UNIT)
+    + r"|\b(?:within|after|every|for|over|under|in|at)\s+(?:half\s+)?an?"
+    r"\s+(?:minute|hour|day|week|month|year)\b"
     + r"|\b(?:once|twice|thrice|three times|four times)(?:\s+(?:a|per|each))?"
     r"\s+(?:day|daily|week|weekly|month)\b"
     r"|\b(?:once|twice|thrice)-?\s*(?:daily|weekly)"
@@ -245,19 +275,35 @@ CLAIM_NOT_CUT = re.compile(
 )
 
 
-def claim_figures(statement):
-    """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words."""
+def claim_figures(statement, year=None):
+    """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words.
+    `year` is the year of the claim's source: with it, a number is an edition's year only when
+    it is that year (0: no number is one); without it the form alone decides. A number that the
+    form reads as a year and the source does not is counted and taken out as the year would be,
+    so that what the later patterns see is the same with a source as without one."""
+    other = []
+
+    def a_year(m):
+        if year is not None and m.group("year") != str(year):
+            other.append(m.group("year"))
+        return " ; "
+
     s = statement or ""
     for i, rx in enumerate(CLAIM_NOT_FIGURE):
-        s = rx.sub(" " if i < CLAIM_NAME_PATTERNS else " ; ", s)
-    return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(CLAIM_SPELLED_FIGURE.findall(statement or ""))
+        left = " " if i < CLAIM_NAME_PATTERNS else " ; "
+        s = rx.sub(a_year if i in CLAIM_YEAR_PATTERNS else left, s)
+    spelled = CLAIM_SPELLED_FIGURE.findall(statement or "")
+    return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(spelled) + len(other)
 
 
 def claim_figure_flag(claim):
     """True when a claim of a kind signing does not gate holds what may be a dose or a cut-off."""
     kind, st = claim.get("kind"), claim.get("statement") or ""
     if kind in ("recommendation", "mechanism"):
-        return claim_figures(st) > 0
+        source = claim.get("source")
+        year = source.get("year") if isinstance(source, dict) else None
+        known = isinstance(year, int) and not isinstance(year, bool)
+        return claim_figures(st, year if known else 0) > 0
     if kind == "epidemiology":
         return any(not CLAIM_NOT_CUT.match(st, m.end()) for m in CLAIM_COMPARED.finditer(st))
     return False

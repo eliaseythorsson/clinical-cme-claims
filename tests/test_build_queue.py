@@ -30,6 +30,10 @@ ROUND_A = "a" * 16
 ROUND_B = "b" * 16
 
 
+def source(year):
+    return {"title": "A made-up text", "body": "A made-up society", "year": year}
+
+
 def claim(cid, **fields):
     out = {
         "id": cid,
@@ -131,20 +135,57 @@ class Queue(unittest.TestCase):
             "Give adults Sprocketol 2000 IU guideline doses.",
             "Give 12 WS 2023 adults a refit.",
         ]
-        passes = [
-            "WS 2023 recommends sprocket therapy for a first widget failure.",
-            "The 2021 WS guideline recommends a refit for a cracked flange.",
-            "The Widget Society 2023 consensus strongly recommends a refit.",
-            "The 2021 MS guideline recommends a refit for a cracked flange.",
+        passes = [  # each with the year of its source (clinical-cme#565)
+            ("WS 2023 recommends sprocket therapy for a first widget failure.", 2023),
+            ("The 2021 WS guideline recommends a refit for a cracked flange.", 2021),
+            ("The Widget Society 2023 consensus strongly recommends a refit.", 2023),
+            ("The 2021 MS guideline recommends a refit for a cracked flange.", 2021),
         ]
         self.bank(
             [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
-            + [claim("p%d" % i, kind="recommendation", statement=st) for i, st in enumerate(passes)]
+            + [
+                claim("p%d" % i, kind="recommendation", statement=st, source=source(year))
+                for i, (st, year) in enumerate(passes)
+            ]
         )
         q = signing_queue.build(self.root, now="2026-12-16T00:00:00Z")
         self.assertEqual(
             {e["id"]: e["why"] for e in q["claims"]},
             {"w%d" % i: ["unsigned figure in a recommendation"] for i in range(len(waits))},
+        )
+
+    def test_a_number_beside_a_name_waits_unless_it_is_the_sources_year(self):
+        """clinical-cme#565: a dose after a drug's name or a cut-off after an acronym reads as
+        an edition's year by its form, so the claim's own source decides; and the spelled-out
+        and label forms that held no figure."""
+        waits = [
+            "In adults give Sprocketol 2000 once before the refit.",
+            "Stop the sprocket when the AST 2000 threshold is crossed.",
+            "Keep Platelets 2000.",
+            "WS 2025 carries over from its 2014 guideline the advice to refit.",
+            "Reassess the flange within thirty seconds.",
+            "Refit the gizmo after one hundred days.",
+            "Refit the gizmo within an hour.",
+            "Offer adults two thousand units of sprocket therapy.",
+            "Refit when the widget level 30 is reached.",
+            "Keep the sprocket factor 5 or lower.",
+            "Keep the widget level 5.5 mmol/L through the refit.",
+        ]
+        passes = [
+            "WS 2025 recommends sprocket therapy for a first widget failure.",
+            "Refit the flange in grade 3 wear of type 2 (evidence level 3, Step 2).",
+            "For a second or later crack, offer a refit.",
+        ]
+        no_year = "WS 2023 recommends sprocket therapy for a first widget failure."
+        self.bank(
+            [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
+            + [claim("p%d" % i, kind="recommendation", statement=st) for i, st in enumerate(passes)]
+            + [claim("n0", kind="recommendation", statement=no_year, source=source(None))]
+        )
+        q = signing_queue.build(self.root, now="2026-12-16T00:00:00Z")
+        self.assertEqual(
+            sorted(e["id"] for e in q["claims"]),
+            sorted(["w%d" % i for i in range(len(waits))] + ["n0"]),
         )
 
     def test_most_read_first_and_every_reading_without_its_round(self):
