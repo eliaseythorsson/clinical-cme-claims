@@ -128,6 +128,7 @@ class Queue(unittest.TestCase):
             "Refit when the reading reaches WCK 2000 pg/mL in adults.",
             "Offer adults Sprocketol 2000 MG at night.",
             "Aim for the 2000 target in widget carriers.",
+            "Give adults Sprocketol 2000 IU guideline doses.",
         ]
         passes = [
             "WS 2023 recommends sprocket therapy for a first widget failure.",

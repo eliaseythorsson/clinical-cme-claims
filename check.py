@@ -159,23 +159,19 @@ CLAIM_QUANTITY_WORD = (
     r"|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
     r"|or\s+(?:more|less|fewer|above|below|higher|lower|greater))"
 )
-CLAIM_QUANTITY_NEXT = (
-    r"(?:" + CLAIM_FIGURE_UNIT + r"|[/%×]|(?=\S*/)(?=\S*[a-zµμ])|\S+/[A-Za-z]\b"
-    r"|(?i:" + CLAIM_UNIT_SYMBOL + r"|" + CLAIM_QUANTITY_WORD + r")\b)"
-)
 CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|update|standards)\b"
 CLAIM_YEAR_WORD = (
     r"(?:guidelines?|consensus|statement|update|standards|position|global|international"
     r"|systematic)\b"
 )
-# the year itself; an acronym spelled as a unit is a name when it names a document (`MS guideline`)
-CLAIM_YEAR = (
-    r"(?:19|20)\d\d\b(?!\s*(?![A-Z][A-Z/-]+\s+"
-    + CLAIM_YEAR_WORD
-    + r")"
-    + CLAIM_QUANTITY_NEXT
-    + r")"
+# In the any-case part only, an acronym spelled as a unit is a name when it names a document
+# (`the 2021 MS guideline`); a unit as written (`2000 IU guideline doses`) stays a unit.
+CLAIM_QUANTITY_NEXT = (
+    r"(?:" + CLAIM_FIGURE_UNIT + r"|[/%×]|(?=\S*/)(?=\S*[a-zµμ])|\S+/[A-Za-z]\b"
+    r"|(?![A-Z][A-Z/-]+\s+" + CLAIM_YEAR_WORD + r")"
+    r"(?i:" + CLAIM_UNIT_SYMBOL + r"|" + CLAIM_QUANTITY_WORD + r")\b)"
 )
+CLAIM_YEAR = r"(?:19|20)\d\d\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
