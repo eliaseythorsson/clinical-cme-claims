@@ -146,15 +146,26 @@ CLAIM_LAPSES = {
 # `the AST 2000 threshold` cannot be told from `WS 2023 recommends`, so claim_figure_flag takes a
 # number out as a year only when it is the year of the claim's source, and takes none out when
 # the source has no year. An earlier edition named beside it (`its 2014 guideline`) is then a
-# figure: the safe side. Not covered: a dose or cut-off that equals its own source's year,
-# directly beside a name, with nothing after it that reads as a quantity.
-# A number after a word of CLAIM_LABEL_WORD (`type 2`, `grade 3`, `Table 4`) is a label, not a
-# figure, unless what follows it reads as a quantity (`level 5.5 mmol/L`, `factor 30 or lower`);
-# after a word of CLAIM_VALUE_WORD, which also stands before a value (`level`, `factor`, `step`,
-# `lead`, `part`), it is a label only as a whole number up to 13 (`level 3`, `factor 10`,
-# `step 2`). Not covered: a value up to 13 straight after such a word (`level 9 is reached`).
-# On the bank at 1321b56 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
-# threshold claims and flags 49 claims of the other kinds; trial_result and test_accuracy are
+# figure: the safe side. The source's year is taken out after one name only (#627): after a
+# second, other name it is a figure (`WS 2023 recommends Sprocketol 2023 once`). Not covered: a
+# dose or cut-off that equals its own source's year and is the only such number after a name,
+# with nothing after it that reads as a quantity (`Give Sprocketol 2000 once`, a source of 2000).
+# A number after a label word is a label, not a figure, unless what follows it reads as a
+# quantity (`grade 3 units`, `type 2 mg`), and only up to the size its word allows (#627): up to
+# 13 after a word of CLAIM_LABEL_WORD (`grade 3`, `class 1`, `CKD 4`; `toxin 500`, `phase 30`
+# and `CKD 30` are figures), two digits after one of CLAIM_LABEL_WORD_TENS (`type 16`,
+# `trisomy 21`), three after one of CLAIM_LABEL_WORD_DOC (`Table 14`, `recommendation 112`;
+# `statement 2000` is a figure unless 2000 is the source's year). `step` and `part` take a
+# whole number up to 13 (`Step 2`).
+# `level` and `factor` stand before a value as often as before a label (#565, #627): `level 3`
+# is a label only beside a word of CLAIM_LEVEL_WORD or straight after a bracket (`evidence level
+# 3`, `(level 1-2)`, `level 3 evidence`), `factor 5` only after a word of CLAIM_FACTOR_BEFORE or
+# before one of CLAIM_FACTOR_AFTER (`clotting factor 8`, `factor 5 deficiency`); `level 9 is
+# reached`, `factor 5.` and `lead 2` are figures. Not covered: a value up to 13 straight after
+# `step` or `part` (`step 9 of the count` is a label by its form).
+# A digit with `k` or `x` is a number, not a name (#627): `2k units`, `level 3x`.
+# On the bank at 2c188d2 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
+# threshold claims and flags 54 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
 CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
 # What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
@@ -174,7 +185,7 @@ CLAIM_QUANTITY_WORD = (
     r"|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
     r"|or\s+(?:more|less|fewer|above|below|higher|lower|greater))"
 )
-CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|update|standards)\b"
+CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|statement|update|standards)\b"
 CLAIM_YEAR_WORD = (
     r"(?:guidelines?|consensus|statement|update|standards|position|global|international"
     r"|systematic)\b"
@@ -198,15 +209,24 @@ CLAIM_FIGURE_SHARE = (
 # count of adults, `step WS 2023 30` no step 30).
 CLAIM_NAME_PATTERNS = 2
 CLAIM_YEAR_PATTERNS = (2, 3)  # the two that take out an edition's year (group `year`)
-CLAIM_LABEL_WORD = (
-    r"(?:grades?|stages?|type|class(?:es)?|tables?|fig\.?|figure|LoE|phase|tier|statement|section"
-    r"|recommendation|chapter|NYHA|CKD|toxin|serogroups?|genotypes?|trisomy|chromosome)"
+CLAIM_LABEL_WORD = r"(?:grades?|stages?|class(?:es)?|LoE|phase|tier|NYHA|CKD|toxin)"
+CLAIM_LABEL_WORD_TENS = r"(?:type|serogroups?|genotypes?|trisomy|chromosome)"
+CLAIM_LABEL_WORD_DOC = r"(?:tables?|fig\.?|figure|statement|section|recommendation|chapter)"
+CLAIM_VALUE_WORD = r"(?:step|part)"
+CLAIM_LEVEL_WORD = r"(?:evidence|recommendation|certainty|quality|strength)"
+CLAIM_FACTOR_BEFORE = r"(?:clotting|coagulation)"
+CLAIM_FACTOR_AFTER = (
+    r"(?:Leiden|deficiency|inhibitors?|concentrates?|activity|loss|levels?|assays?|replacement"
+    r"|antibod(?:y|ies)|mutation)"
 )
-CLAIM_VALUE_WORD = r"(?:level|factor|step|lead|part)"
 CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
+CLAIM_LABEL_PARTS = r"(?:[.,/-]\d+)*"
+CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
-    re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
+    re.compile(  # 4AT, 1D, 18F; not 2k, 10K, 3x
+        r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")(?![kKxX]\b)[A-Za-z]+\w*"
+    ),
     re.compile(  # an edition's year after a name: WS 2023, Widget Society 2023, guideline 2024
         r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b" + CLAIM_YEAR_WORD_BEFORE + r")"
         r"\s+" + CLAIM_YEAR
@@ -220,16 +240,21 @@ CLAIM_NOT_FIGURE = [
     ),
     re.compile(r"\b\d+(?:\.\d+){2,}\b"),  # a section, 1.7.4
     re.compile(r"\(\s*\d\s*,\s*[A-D]\s*\)|\(\s*[IVX]+\s*,\s*\d\s*\)"),  # a grade, (1, C), (III, 1)
-    re.compile(  # a label: type 2, grade 3, Table 4, evidence level 3 (not level 30, level 5.5)
-        r"\b(?:" + CLAIM_LABEL_WORD + r"\s+\d+(?:[.,/-]\d+)*"
-        r"|"
-        + CLAIM_VALUE_WORD
-        + r"\s+"
-        + CLAIM_LABEL_SMALL
-        + r"(?:[/-]"
-        + CLAIM_LABEL_SMALL
-        + r")?)"
-        r"(?![.,/-]?\d)(?!\s*" + CLAIM_QUANTITY_NEXT + r")",
+    re.compile(  # a label: type 2, grade 3, Table 4, evidence level 3 (not level 9, toxin 500)
+        r"(?:\b"
+        + (CLAIM_LABEL_WORD + r"\s+" + CLAIM_LABEL_SMALL + CLAIM_LABEL_PARTS)
+        + (r"|\b" + CLAIM_LABEL_WORD_TENS + r"\s+\d{1,2}" + CLAIM_LABEL_PARTS)
+        + (r"|\b" + CLAIM_LABEL_WORD_DOC + r"\s+\d{1,3}" + CLAIM_LABEL_PARTS)
+        + (r"|\b" + CLAIM_VALUE_WORD + r"\s+" + CLAIM_LABEL_SMALL + CLAIM_LABEL_RANGE)
+        + (r"|(?:\(\s*|\b" + CLAIM_LEVEL_WORD + r"\s+)level\s+")
+        + (CLAIM_LABEL_SMALL + CLAIM_LABEL_RANGE)
+        + (r"|\blevel\s+" + CLAIM_LABEL_SMALL + CLAIM_LABEL_RANGE)
+        + (r"(?=\s+" + CLAIM_LEVEL_WORD + r"\b)")
+        + (r"|\b" + CLAIM_FACTOR_BEFORE + r"\s+factor\s+" + CLAIM_LABEL_SMALL)
+        + (r"|\bfactor\s+" + CLAIM_LABEL_SMALL + r"(?=\s+" + CLAIM_FACTOR_AFTER + r"\b)")
+        + r")(?![.,/-]?\d)(?!\s*"
+        + CLAIM_QUANTITY_NEXT
+        + r")",
         re.I,
     ),
     re.compile(  # a share of a population, '20% of patients'
@@ -247,15 +272,24 @@ CLAIM_WORD_NUM = (
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty"
     r"|ninety|hundred|thousand|forty-eight|seventy-two|a few|several)"
 )
+# A spelled amount (#627): a number word, at most one word between, and a unit of time or of
+# amount; `half a tablet`, `half the dose`; `an hour later`; and `hundred`, `thousand` or
+# `million` wherever it stands. Not `a second` (an ordinal), `per hour` or `a day` alone.
 CLAIM_SPELLED_UNIT = (
-    r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|units?|(?:milli|micro)?grams?"
-    r"|(?:milli)?lit(?:re|er)s?|tablets?|capsules?|puffs?|drops?)"
+    r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|units?"
+    r"|(?:milli|micro|nano|pico)?(?:grams?|moles?|lit(?:re|er)s?)|milliequivalents?|tablets?"
+    r"|capsules?|puffs?|drops?|doses?|sprays?|ampoules?|vials?|sachets?|pills?|injections?"
+    r"|inhalations?|suppositor(?:y|ies)|patch(?:es)?|bolus(?:es)?|times)"
 )
+CLAIM_SPELLED_TIME = r"(?:minute|hour|day|week|month|year)"
 CLAIM_SPELLED_FIGURE = re.compile(
-    r"\b%s(?:\s+(?:to|or)\s+%s)?\s+%s\b"
+    r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:[\w-]+\s+)?%s\b"
     % (CLAIM_WORD_NUM, CLAIM_WORD_NUM, CLAIM_SPELLED_UNIT)
-    + r"|\b(?:within|after|every|for|over|under|in|at)\s+(?:half\s+)?an?"
-    r"\s+(?:minute|hour|day|week|month|year)\b"
+    + r"|\b(?:half|quarter)\s+(?:(?:of\s+)?(?:an?|the)\s+)?%s\b" % CLAIM_SPELLED_UNIT
+    + r"|\b(?:hundred|thousand|million)\b"
+    + r"|\b(?:within|after|every|for|over|under|in|at)\s+(?:half\s+)?an?\s+%s\b"
+    % CLAIM_SPELLED_TIME
+    + r"|\ban?\s+%s\s+(?:later|earlier|apart|before|after|prior)\b" % CLAIM_SPELLED_TIME
     + r"|\b(?:once|twice|thrice|three times|four times)(?:\s+(?:a|per|each))?"
     r"\s+(?:day|daily|week|weekly|month)\b"
     r"|\b(?:once|twice|thrice)-?\s*(?:daily|weekly)"
@@ -278,20 +312,28 @@ CLAIM_NOT_CUT = re.compile(
 def claim_figures(statement, year=None):
     """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words.
     `year` is the year of the claim's source: with it, a number is an edition's year only when
-    it is that year (0: no number is one); without it the form alone decides. A number that the
+    it is that year (0: no number is one), and after a name only after one name: the same
+    year after another name is a figure. Without it the form alone decides. A number that the
     form reads as a year and the source does not is counted and taken out as the year would be,
     so that what the later patterns see is the same with a source as without one."""
-    other = []
+    other, names = [], set()
 
-    def a_year(m):
-        if year is not None and m.group("year") != str(year):
-            other.append(m.group("year"))
+    def a_year(m, after_a_name):
+        if year is not None:
+            name = m.group(0)[: m.start("year") - m.start()].strip().lower()
+            if m.group("year") != str(year) or (after_a_name and names - {name}):
+                other.append(m.group("year"))
+            elif after_a_name:
+                names.add(name)
         return " ; "
 
     s = statement or ""
     for i, rx in enumerate(CLAIM_NOT_FIGURE):
         left = " " if i < CLAIM_NAME_PATTERNS else " ; "
-        s = rx.sub(a_year if i in CLAIM_YEAR_PATTERNS else left, s)
+        if i in CLAIM_YEAR_PATTERNS:
+            s = rx.sub(lambda m, first=i == CLAIM_YEAR_PATTERNS[0]: a_year(m, first), s)
+        else:
+            s = rx.sub(left, s)
     spelled = CLAIM_SPELLED_FIGURE.findall(statement or "")
     return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(spelled) + len(other)
 
@@ -1207,6 +1249,7 @@ def claims_reduce(bank, action, clinicians=(), points=None):
         )
 
     return _bank_refuse(bank, "no action %s." % kind)
+
 
 # ==== COPY from clinical-cme cme_engine/claims_format.py: end ====
 
