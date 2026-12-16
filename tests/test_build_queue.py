@@ -113,6 +113,40 @@ class Queue(unittest.TestCase):
         self.assertTrue(dem["demoted"])
         self.assertEqual(dem["domain"], "RHEUM")
 
+    def test_a_dose_from_1900_to_2099_waits_and_an_editions_year_does_not(self):
+        """clinical-cme#557: such a number was read as a year wherever it stood, so a dose or a
+        cut-off filed as a recommendation did not wait; `units` and some number words too."""
+        waits = [
+            "Offer sprocket factor D 2000 units daily to adults lacking widgets.",
+            "Use a dose of 2000.",
+            "The widget count should be kept above 2000 per microlitre.",
+            "Give 10units of sprocket therapy.",
+            "Reassess the flange within fifteen minutes.",
+            "Reassess the flange within sixty minutes.",
+            "Reassess the flange within ninety minutes.",
+            # a unit by its form or in other letters, after a name; no name after `the 2000`
+            "Refit when the reading reaches WCK 2000 pg/mL in adults.",
+            "Offer adults Sprocketol 2000 MG at night.",
+            "Aim for the 2000 target in widget carriers.",
+            "Give adults Sprocketol 2000 IU guideline doses.",
+            "Give 12 WS 2023 adults a refit.",
+        ]
+        passes = [
+            "WS 2023 recommends sprocket therapy for a first widget failure.",
+            "The 2021 WS guideline recommends a refit for a cracked flange.",
+            "The Widget Society 2023 consensus strongly recommends a refit.",
+            "The 2021 MS guideline recommends a refit for a cracked flange.",
+        ]
+        self.bank(
+            [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
+            + [claim("p%d" % i, kind="recommendation", statement=st) for i, st in enumerate(passes)]
+        )
+        q = signing_queue.build(self.root, now="2026-12-16T00:00:00Z")
+        self.assertEqual(
+            {e["id"]: e["why"] for e in q["claims"]},
+            {"w%d" % i: ["unsigned figure in a recommendation"] for i in range(len(waits))},
+        )
+
     def test_most_read_first_and_every_reading_without_its_round(self):
         self.bank(
             [claim("a", kind="dose"), claim("b", kind="dose"), claim("c", standing="contested")],

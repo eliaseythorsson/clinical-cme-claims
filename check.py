@@ -132,20 +132,74 @@ CLAIM_LAPSES = {
 # so a mislabel by any writer (the passage pass, a round's author) cannot key a figure unsigned.
 # A figure is a number that is not part of a name (P2Y12, NG12, PCV20), an edition's year, a
 # section, a grade, a share of a population or a count, or a spelled-out duration or interval.
-# On the bank of 2026-12-15 (3,394 claims) it finds a figure in 95% of dose and of threshold
-# claims and flags 48 claims of the other kinds; trial_result and test_accuracy are never flagged.
-CLAIM_FIGURE_UNIT = (
-    r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|mmHg|bpm|cm|mm|m)\b"
+# A number from 1900 to 2099 is an edition's year only beside a name (#557): after one (`WS 2023`,
+# `the Widget Society 2023`, `in March 2019`, `guideline 2024`) or, after `the`, `a`, `an`, `its`,
+# `their`, `own` or a bracket, before one (`the 2021 WS guideline`, `a 2025 systematic review`);
+# and not when what follows it reads as a quantity (CLAIM_QUANTITY_NEXT: `2000 units`, `2000 MG`,
+# `2000 pg/mL`, `2000 per microlitre`, `2000 seconds`, `2000 IV`). Any other such number is a
+# figure: `a dose of 2000`, `above 2000`. A name is a word with a capital letter after its first
+# letter, a capitalised word inside a sentence, or a word that names a document
+# (CLAIM_YEAR_WORD_BEFORE before the year, CLAIM_YEAR_WORD after it); a capital that only opens a
+# sentence, or one letter alone (vitamin D), is not one. Not covered: a bare number in that range
+# straight after such a name, with nothing after it that reads as a quantity, is still a year.
+# On the bank at 88e93fa (2026-12-15, 3,394 claims) it finds a figure in 95% of dose and of
+# threshold claims and flags 42 claims of the other kinds; trial_result and test_accuracy are
+# never flagged.
+CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
+# What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
+# the list above as written; a slash, a per cent or a times sign; a word with a slash in it that
+# has a small letter or ends in one letter (pg/mL, CFU/L; WS/GS is a name); and, in any case of
+# letters, a unit by its form (CLAIM_UNIT_SYMBOL) or a word of CLAIM_QUANTITY_WORD.
+CLAIM_UNIT_SYMBOL = (
+    r"(?:(?:[pnuµμmk]|mc)?g|[pnuµμmdcf]?l|[pnuµμmkf]?mol|[mµμu]?eq|[mkµμu]?i?u|m?osm|k?cal"
+    r"|[km]?j|[kmh]?pa|[mc]?gy|[kmg]?bq|[mµμu]?sv|[km]?hz|k?da|[nuµμmkc]?m|m?s|cc|ppm|cfu|mmhg"
+    r"|bpm)"
 )
+CLAIM_QUANTITY_WORD = (
+    r"(?:per|x|daily|nightly|weekly|hourly|orally|intravenously|subcutaneously|po|iv|im|sc|bd"
+    r"|tds|qds|at\s+night|-?fold|(?:[\w-]+\s+)?units?|micro\w+|milli\w+|nano\w+|pico\w+"
+    r"|kilo\w+|grams?|litres?|liters?|metres?|meters?|joules?|calories?|seconds?|secs?|minutes?"
+    r"|mins?|hours?|hrs?|days?|weeks?|months?|cells?|copies|doses?|tablets?|capsules?|puffs?"
+    r"|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
+    r"|or\s+(?:more|less|fewer|above|below|higher|lower|greater))"
+)
+CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|update|standards)\b"
+CLAIM_YEAR_WORD = (
+    r"(?:guidelines?|consensus|statement|update|standards|position|global|international"
+    r"|systematic)\b"
+)
+# In the any-case part only, an acronym spelled as a unit is a name when it names a document
+# (`the 2021 MS guideline`); a unit as written (`2000 IU guideline doses`) stays a unit.
+CLAIM_QUANTITY_NEXT = (
+    r"(?:" + CLAIM_FIGURE_UNIT + r"|[/%×]|(?=\S*/)(?=\S*[a-zµμ])|\S+/[A-Za-z]\b"
+    r"|(?![A-Z][A-Z/-]+\s+" + CLAIM_YEAR_WORD + r")"
+    r"(?i:" + CLAIM_UNIT_SYMBOL + r"|" + CLAIM_QUANTITY_WORD + r")\b)"
+)
+CLAIM_YEAR = r"(?:19|20)\d\d\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
     r"|participants|screened)"
 )
+# What claim_figures takes out, in this order. The first two are parts of a name and leave a
+# space, so that a unit still follows its number; from the third on a break is left instead, so
+# that what stood on either side of what was taken out stays apart (`12 WS 2023 adults` is no
+# count of adults, `step WS 2023 30` no step 30).
+CLAIM_NAME_PATTERNS = 2
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")[A-Za-z]+\w*"),  # 4AT, 1D, 18F
-    re.compile(r"\b(?:19|20)\d\d\b(?!\s*" + CLAIM_FIGURE_UNIT + r")"),  # an edition's year
+    re.compile(  # an edition's year after a name: WS 2023, Widget Society 2023, guideline 2024
+        r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b" + CLAIM_YEAR_WORD_BEFORE + r")"
+        r"\s+" + CLAIM_YEAR
+    ),
+    re.compile(  # an edition's year before a name: the 2021 WS guideline, (2020 European ...
+        r"(?:\b(?:[Tt]he|[Aa]n?|[Ii]ts|[Tt]heir|own)\s+|\(\s*)"
+        + CLAIM_YEAR
+        + r"(?=\s+(?:[A-Z]\w|"
+        + CLAIM_YEAR_WORD
+        + r"))"
+    ),
     re.compile(r"\b\d+(?:\.\d+){2,}\b"),  # a section, 1.7.4
     re.compile(r"\(\s*\d\s*,\s*[A-D]\s*\)|\(\s*[IVX]+\s*,\s*\d\s*\)"),  # a grade, (1, C), (III, 1)
     re.compile(
@@ -165,8 +219,9 @@ CLAIM_NOT_FIGURE = [
     ),
 ]
 CLAIM_WORD_NUM = (
-    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|twenty|thirty"
-    r"|forty|forty-eight|seventy-two|a few|several)"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
+    r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty"
+    r"|ninety|forty-eight|seventy-two|a few|several)"
 )
 CLAIM_SPELLED_FIGURE = re.compile(
     r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b"
@@ -193,8 +248,8 @@ CLAIM_NOT_CUT = re.compile(
 def claim_figures(statement):
     """How many figures a statement holds (see CLAIM_NOT_FIGURE): a count, never the words."""
     s = statement or ""
-    for rx in CLAIM_NOT_FIGURE:
-        s = rx.sub(" ", s)
+    for i, rx in enumerate(CLAIM_NOT_FIGURE):
+        s = rx.sub(" " if i < CLAIM_NAME_PATTERNS else " ; ", s)
     return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(CLAIM_SPELLED_FIGURE.findall(statement or ""))
 
 
