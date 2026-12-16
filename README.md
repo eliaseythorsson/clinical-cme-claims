@@ -19,7 +19,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   check against their source, stratified by kind, leaving out those read in the last 8 weeks;
   `lapse` lapses the recommendation and threshold claims of a guideline with a new edition: one
   the owner confirmed (`successors.json`) or one the central guideline checks found superseded in
-  every set (`--checks`; FORMAT.md, "The weekly audit")
+  every set's edition answer, a region's own guideline left out (`--checks`; FORMAT.md, "The
+  weekly audit")
 - `empty/<DOMAIN>/<sub-topic>.jsonl`: the decision points a passage pass left with no claim of
   their own, with the hashes of their sources' files, so that the next passes leave them until
   a document changes or eight weeks pass (clinical-cme#549; FORMAT.md, "Points left empty")
