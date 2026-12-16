@@ -28,11 +28,13 @@ builds a file by hand (clinical-cme#517):
   in a session with the owner, by pull request (FORMAT.md, "The weekly audit"). Tags only: never a
   guideline's wording.
 - `--checks FILE`: clinical-cme's `templates/guideline_checks.json`. A tag lapses from it only when
-  **every** set that holds a record of the tag says `superseded` with a `superseded_by`. A tag
-  superseded in one set and not in another was replaced by a guideline more appropriate for that
-  region, not by a new edition: it is printed under `one_set_only` and nothing of it lapses unless
-  the owner confirms it in `successors.json`. Where the two sources name different successors for
-  one tag, the owner's row holds.
+  **every** set's edition answer for the tag says `superseded` with a `superseded_by`; a record
+  superseded by a region's guideline (`why: region`), or by a set's own line that may be one
+  (`why: set`), is left out of that vote, and the successor is the edition's (clinical-cme#583). A
+  tag superseded in one set and not in another, or by a region only, was replaced by a guideline
+  more appropriate for that region, not by a new edition: it is printed under `one_set_only` and
+  nothing of it lapses unless the owner confirms it in `successors.json`. Where the two sources
+  name different successors for one tag, the owner's row holds.
 
 A claim is matched by its `source.title`, which holds the guideline's tag in the bank's short
 style, with the engine's rule for a title (`check._claim_title`: case, white space and
@@ -180,13 +182,16 @@ def read_successors(path):
 
 
 def read_checks(path):
-    """({tag key: (tag, successor)}, [tags superseded in one set only]) of clinical-cme's
-    `guideline_checks.json`. A tag is taken only when every set holding a record of it says
-    `superseded` and names a successor that is not blank: a new edition is one everywhere, while
-    a guideline more appropriate for one region replaces the tag in that set alone. The
-    successor is the first set's; a tag that is its own successor is not taken. ValueError,
-    naming the file, when it cannot be read or is not that file: an object whose `sets` is an
-    object of sets, each with a list `records` of objects with a non-empty `tag`."""
+    """({tag key: (tag, successor)}, [tags superseded but not taken]) of clinical-cme's
+    `guideline_checks.json`. Only a record's edition answer votes: one whose `why` is "edition",
+    or has none (filed before #502). A record superseded by a region's guideline (`why: region`),
+    or by a set's own line that may be one (`why: set`), replaces the tag in that set alone and
+    is left out of the vote (#583). A tag is taken when it has a vote and every vote says
+    `superseded` and names a successor that is not blank: a new edition is one everywhere. The
+    successor is the first vote's; a tag that is its own successor is not taken. A tag that a
+    record says `superseded` and that is not taken is listed, for the owner. ValueError, naming
+    the file, when it cannot be read or is not that file: an object whose `sets` is an object of
+    sets, each with a list `records` of objects with a non-empty `tag`."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -206,16 +211,15 @@ def read_checks(path):
                 raise ValueError("%s: set %r, record %d has no tag" % (path, name, n))
             new = r.get("superseded_by")
             over = r.get("status") == "superseded" and isinstance(new, str) and bool(new.strip())
-            seen.setdefault(_key(tag), []).append((tag, new if over else None))
+            votes = r.get("why") in (None, "edition")
+            seen.setdefault(_key(tag), []).append((tag, new if over else None, votes))
     found, one_set_only = {}, []
     for key, rows in seen.items():
-        news = [new for _tag, new in rows if new]
-        if not news:
-            continue
-        if len(news) < len(rows):
+        votes = [new for _tag, new, vote in rows if vote]
+        if votes and all(votes) and _key(votes[0]) != key:
+            found[key] = (rows[0][0], votes[0])
+        elif any(new for _tag, new, _vote in rows) and not (votes and all(votes)):
             one_set_only.append(rows[0][0])
-        elif _key(news[0]) != key:
-            found[key] = (rows[0][0], news[0])
     return found, sorted(one_set_only)
 
 

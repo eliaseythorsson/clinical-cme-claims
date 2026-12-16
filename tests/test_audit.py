@@ -360,6 +360,31 @@ class Lapse(Base):
         self.assertEqual(len(data["lapsed"]), 4)
         self.assertEqual(data["one_set_only"], [])
 
+    def test_a_regions_supersession_is_left_out_of_the_every_set_vote(self):
+        # clinical-cme#583: Europe's region replaced the tag first, then a new edition was found
+        self.successors({})
+        path = self.checks(International=NEW, Europe="European widget guideline 2024")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["sets"]["Europe"]["records"][0]["why"] = "region"
+        data["sets"]["International"]["records"][0]["why"] = "edition"
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        code, out = self.lapse("--checks", path)
+        got = json.loads(out)
+        self.assertEqual((code, len(got["lapsed"])), (0, 4))
+        self.assertEqual(got["one_set_only"], [])
+        # the edition's successor, never the region's
+        self.assertEqual(
+            list(audit.read_checks(path)[0].values()), [("Widget-Guideline 2020", NEW)]
+        )
+        # a region's answer alone, in every set holding the tag, lapses nothing
+        data["sets"]["International"]["records"][0].update(why="region")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        got = json.loads(self.lapse("--checks", path)[1])
+        self.assertEqual((got["lapsed"], got["one_set_only"]), ([], ["Widget-Guideline 2020"]))
+
     def test_the_owners_row_holds_over_the_checks(self):
         # the checks name NEW, the owner another: a claim from the owner's successor stays
         self.successors({OLD: "Another widget guideline 2021"})

@@ -183,9 +183,11 @@ are written as ordinary readings, and the usual rules raise or contest standings
   a source title the bank holds (a test refuses any other), `confirmed` the day the owner said so.
   Tags only, never a guideline's wording. `--successors FILE` reads another file in its place.
 - **`--checks FILE`**: clinical-cme's central guideline checks (`templates/guideline_checks.json`).
-  A tag lapses from them only when every set holding it says `superseded`: a new edition is new
-  everywhere, while a guideline more appropriate for one region replaces the tag in that set
-  alone. Such a tag is printed under `one_set_only` and waits for the owner. Where both sources
+  A tag lapses from them only when every set's edition answer says `superseded`: a new edition
+  is new everywhere, while a guideline more appropriate for one region replaces the tag in that
+  set alone, so a record superseded by a region (`why: region`, or `why: set`: a set's own line
+  that may be one) is left out of the vote and its successor is never taken (clinical-cme#583).
+  Such a tag is printed under `one_set_only` and waits for the owner. Where both sources
   name a tag, the owner's row holds.
 
 **Confirming an edition** is done in a session with the owner, never by a scheduled task: he
