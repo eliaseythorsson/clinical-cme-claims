@@ -384,6 +384,33 @@ class Lapse(Base):
             json.dump(data, fh)
         got = json.loads(self.lapse("--checks", path)[1])
         self.assertEqual((got["lapsed"], got["one_set_only"]), ([], ["Widget-Guideline 2020"]))
+        # a set's own line (both questions on one line) may be a region's: left out the same way,
+        # its successor never taken even from the first set
+        path = self.checks(Europe="European widget guideline 2024", International=NEW)
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["sets"]["Europe"]["records"][0]["why"] = "set"
+        data["sets"]["International"]["records"][0]["why"] = "edition"
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        self.assertEqual(
+            audit.read_checks(path), ({audit._key(OLD): ("Widget-Guideline 2020", NEW)}, [])
+        )
+        self.assertEqual(json.loads(self.lapse("--checks", path)[1])["one_set_only"], [])
+
+    def test_a_tag_that_is_its_own_successor_is_neither_lapsed_nor_listed(self):
+        # every vote says superseded, by the tag itself once folded: nothing to lapse, nor to list
+        self.successors({})
+        path = self.checks(International="widget guideline 2020", Europe="Widget/Guideline 2020")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for name in ("International", "Europe"):
+            data["sets"][name]["records"][0]["why"] = "edition"
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        self.assertEqual(audit.read_checks(path), ({}, []))
+        got = json.loads(self.lapse("--checks", path)[1])
+        self.assertEqual((got["lapsed"], got["one_set_only"]), ([], []))
 
     def test_the_owners_row_holds_over_the_checks(self):
         # the checks name NEW, the owner another: a claim from the owner's successor stays
