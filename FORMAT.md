@@ -105,9 +105,12 @@ The document on the inbox page is `{round, created, claims, readings, engine, ch
 round sends it once the round is saved, never when it is prepared (clinical-cme#498).
 
 **The checksum** (clinical-cme#498). The document reaches the page by an assistant retyping the
-engine's file into a database call, so the engine adds `checksum` and the merge refuses whole a
-submission that does not match it: one changed character or a dropped line, and nothing of it
-is filed. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
+engine's file into a database call (`db_write`; the write that takes a file by its path,
+`db_write_files`, works only on a page its user owns, so only for the bank's owner here), so
+the engine adds `checksum` and the merge refuses whole a submission that does not match it: one
+changed character or a dropped line, and nothing of it is filed. A refusal is final: the
+submission's path is then handled and not read again (clinical-cme#577), also when the slip
+was the merge job's own copying. It is `sha256:` and the SHA-256, in hex, of the JSON of the other five fields with
 keys sorted, no spaces and non-ASCII escaped (Python: `json.dumps(body, sort_keys=True,
 separators=(",", ":"), ensure_ascii=True)`); a field left out reads as null, `claims` and
 `readings` as empty. `tools/bank.py` (`submission_checksum`) and clinical-cme's engine compute
@@ -116,7 +119,10 @@ a slip, not against a submitter who means to deceive.
 
 A submission **without** a checksum is taken only from an engine that wrote none, `engine` up
 to `8.13.0`, and counted as `unchecked` in the merge's summary; from a later engine, or with no
-`engine`, it is refused. One such submission (9 readings) waited in the inbox on 2026-12-16, and
+`engine`, it is refused. `engine` is read strictly there: three numbers with dots and nothing
+else (ASCII digits, no leading zero, at most six digits each). Only the field's absence counts:
+a `checksum` that is null or empty is refused as one that does not match, whatever the engine,
+since no engine ever wrote one. One such submission (9 readings) waited in the inbox on 2026-12-16, and
 no other had ever been sent; when no engine up to 8.13.0 submits any longer, lower
 `CHECKSUM_LEGACY` in `tools/bank.py` so that every submission needs its checksum.
 

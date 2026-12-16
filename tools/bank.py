@@ -219,7 +219,9 @@ def bank_title(titles, claim):
 # ---------------------------------------------------------------- a submission's checksum
 #
 # clinical-cme#498 (after #505). A submission reaches the inbox page by an assistant retyping the
-# engine's file into a database call: nothing carries the bytes. So the engine adds `checksum`,
+# engine's file into a database call (`db_write`): the write that takes a file by its path,
+# `db_write_files`, works only on a page its user owns, and the inbox is the bank owner's, so
+# for every other submitter nothing carries the bytes. So the engine adds `checksum`,
 # and the merge refuses whole a submission that does not match it: one changed character, a
 # dropped line. It guards against a slip in transit, not against a submitter who means to
 # deceive (anyone can compute it): the entry check and the guards stay what they were.
@@ -232,10 +234,19 @@ def bank_title(titles, claim):
 # Engines up to CHECKSUM_LEGACY wrote none. Theirs is still taken, and counted (`unchecked` in
 # the merge's summary); from a later engine, or with no engine named, a missing checksum is
 # itself the slip. Remove the legacy door once no such engine submits (see FORMAT.md).
+#
+# The door is read from a field the submitter writes, so it is narrow. `engine` must be, whole,
+# three numbers with dots: ASCII digits (`\d` and `int` also take the digits of other scripts),
+# no leading zero, at most six digits each (`int` refuses a number of thousands of digits with an
+# error, which would stop the merge), nothing before or after (`$` alone lets a line end
+# through). And only the field's absence opens it: no engine ever wrote a null or empty
+# checksum, so one that is there and is not the sum is a document changed on the way, whatever
+# engine it names.
 
 SUBMISSION_SUMMED = ("round", "created", "claims", "readings", "engine")
 CHECKSUM_LEGACY = (8, 13, 0)  # the last engine version whose submissions carry no checksum
-ENGINE_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_NUMBER = r"(0|[1-9][0-9]{0,5})"
+ENGINE_RE = re.compile(r"\.".join([_NUMBER] * 3))
 
 
 def submission_checksum(data):
@@ -251,7 +262,7 @@ def checksum_problem(data):
     engine that wrote none)."""
     if "checksum" not in data:
         engine = data.get("engine")
-        m = ENGINE_RE.match(engine) if isinstance(engine, str) else None
+        m = ENGINE_RE.fullmatch(engine) if isinstance(engine, str) else None
         if m and tuple(int(x) for x in m.groups()) <= CHECKSUM_LEGACY:
             return None, True
         return (
@@ -259,7 +270,7 @@ def checksum_problem(data):
             % ".".join(str(x) for x in CHECKSUM_LEGACY),
             False,
         )
-    if data["checksum"] != submission_checksum(data):  # also one that is no checksum at all
+    if data["checksum"] != submission_checksum(data):  # also null, empty or no checksum at all
         return (
             "checksum: the document is not the one its engine wrote (it was changed on the way "
             "to the inbox); nothing of it is filed",

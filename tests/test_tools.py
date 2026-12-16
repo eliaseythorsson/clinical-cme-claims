@@ -439,6 +439,7 @@ class Checksums(Bank):
             "8.1_3.0",
             "\u0668.13.0",  # an Arabic-Indic 8
             "8.\uff11\uff13.0",  # a fullwidth 13
+            "8.1\uff13.0",  # 13 with a fullwidth 3
             "8.13.\u0966",  # a Devanagari 0
             "08.13.0",
             "8.013.0",
