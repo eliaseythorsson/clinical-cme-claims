@@ -188,6 +188,37 @@ class Queue(unittest.TestCase):
             sorted(["w%d" % i for i in range(len(waits))] + ["n0"]),
         )
 
+    def test_the_figure_forms_of_issue_642_wait(self):
+        """clinical-cme#642: a unit against its number, a vulgar fraction, an interval or an
+        amount with no number word; names a digit opens stay names."""
+        waits = [
+            "Refit when the interval is above 450ms.",
+            "Deliver a shock of 150J to the widget.",
+            "Refit when the widget is above 5mU/L.",
+            "Give Sprocketol 2kU.",
+            "Give 2M units of the sprocket.",
+            "Refit after toxin 6mo.",
+            "Give \u00bd tablet.",
+            "Refit every hour.",
+            "Give Sprocketol q8h.",
+            "Give a single dose.",
+            "Double the sprocket dose.",
+            "Give two-thirds of the dose.",
+        ]
+        passes = [
+            "Read the 19S-IgM trace and the 2D grade.",
+            "Offer the 2HRZE/4HR course to a third of the committee.",
+            "Check the flange in daily life.",
+        ]
+        self.bank(
+            [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
+            + [claim("p%d" % i, kind="recommendation", statement=st) for i, st in enumerate(passes)]
+        )
+        q = signing_queue.build(self.root, now="2026-12-17T00:00:00Z")
+        self.assertEqual(
+            sorted(e["id"] for e in q["claims"]), sorted("w%d" % i for i in range(len(waits)))
+        )
+
     def test_the_figure_forms_of_issue_627_wait(self):
         """clinical-cme#627: the source's year after a second name, a value too large for its
         label word or straight after level or factor, a digit with k or x, spelled amounts."""

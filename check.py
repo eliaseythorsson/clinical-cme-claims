@@ -168,9 +168,15 @@ CLAIM_LAPSES = {
 # the level or factor lists (`(level 5)`, `quality level 9`, `factor 10 loss`); a value within
 # its label word's size, also with a decimal (`CKD 4`, `toxin 2.5`, `CKD 12.5`).
 # A digit with `k` or `x` is a number, not a name or a label (#627): `2k units`, `level 3x`,
-# `phase 2k`.
-# On the bank at 2c188d2 (2026-12-16, 3,394 claims) it finds a figure in 95% of dose and of
-# threshold claims and flags 54 claims of the other kinds; trial_result and test_accuracy are
+# `phase 2k`. So is a digit with a unit against it (#642, CLAIM_GLUED_UNIT: `450ms`, `150J`,
+# `5mU/L`, `2M units`, also after a label word: `toxin 6mo`), and a vulgar fraction (`½`). An
+# interval or an amount with no number word is a figure too: `every hour`, `each year`, `every
+# second day`, `hourly`, `nightly`, `q8h`, `a fortnight`, `a single dose`, `double the dose`,
+# `thrice the limit`, `a dozen`, `a couple of`, `a tenth of the dose`, `two-thirds of the dose`.
+# Not covered: a bare number word (`give ten`), `daily` or `weekly` alone (`daily life`), `bid`
+# and the like, a single letter against a number other than the units above (`5S`, `3s`), `HR`.
+# On the bank at f2b4525 (2026-12-17, 3,394 claims) it finds a figure in 96% of dose and of
+# threshold claims and flags 56 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
 CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
 # What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
@@ -207,6 +213,15 @@ CLAIM_YEAR = r"(?P<year>(?:19|20)\d\d)\b(?!\s*" + CLAIM_QUANTITY_NEXT + r")"
 # read in any case of letters, as it is after a label word (`statement 2000 WS/GS` is a figure).
 CLAIM_YEAR_STATEMENT = r"statement\b(?=\s+(?:19|20)\d\d\b(?!\s*(?i:" + CLAIM_QUANTITY_NEXT + r")))"
 CLAIM_FIGURE_NUM = r"\d+(?:[.,]\d+)?"
+CLAIM_FIGURE_FRACTION = r"[\u00bc-\u00be\u2150-\u215e]"  # ½, ¾, ⅓, ⅛: no digit to `\d`
+# A unit written against its number (#642): `J` and `M` as written (150J, 2M units), and in any
+# case of letters a unit by its form of two letters or more, `cmH2O` (`cmH` once the first name
+# pattern has taken `2O`) or a time word (450ms, 5mU/L, 30sec, 6wk). Any other single letter
+# opens a name (5S, 19S, 1D, 1970s), and so does `HR` (2HRZE/4HR).
+CLAIM_GLUED_UNIT = (
+    r"(?:[JM]|(?i:(?=[a-zµμ]{2})(?:" + CLAIM_UNIT_SYMBOL + r"|cmh(?:2o)?|secs?|mins?|hours?|days?"
+    r"|wks?|weeks?|mos?|months?|yrs?|years?)))\b"
+)
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
     r"|participants|screened)"
@@ -232,8 +247,9 @@ CLAIM_LABEL_PARTS = r"(?:[.,/-]\d{1,2})*"  # 3.2.1, 1-2; not 2,500 or 1/2000
 CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
-    re.compile(  # 4AT, 1D, 18F; not 2k, 10K, 3x
-        r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")(?![kKxX]\b)[A-Za-z]+\w*"
+    re.compile(  # 4AT, 1D, 18F; not 2k, 10K, 3x, nor a unit against its number: 450ms, 2M
+        r"\b\d+(?!\s*" + CLAIM_FIGURE_UNIT + r")(?![kKxX]\b)(?!" + CLAIM_GLUED_UNIT + r")"
+        r"[A-Za-z]+\w*"
     ),
     re.compile(  # an edition's year after a name: WS 2023, Widget Society 2023, guideline 2024
         r"(?:\b[A-Za-z]\w*[A-Z]\w*|(?<=[a-z,]\s)[A-Z][a-z]+|\b"
@@ -264,7 +280,9 @@ CLAIM_NOT_FIGURE = [
         + (r"(?=\s+" + CLAIM_LEVEL_WORD + r"\b)")
         + (r"|\b" + CLAIM_FACTOR_BEFORE + r"\s+factor\s+" + CLAIM_LABEL_SMALL)
         + (r"|\bfactor\s+" + CLAIM_LABEL_SMALL + r"(?=\s+" + CLAIM_FACTOR_AFTER + r"\b)")
-        + r")(?![.,/-]?\d)(?![kKxX]\b)(?!\s*"
+        + r")(?![.,/-]?\d)(?![kKxX]\b)(?!"
+        + CLAIM_GLUED_UNIT
+        + r")(?!\s*"
         + CLAIM_QUANTITY_NEXT
         + r")",
         re.I,
@@ -302,10 +320,16 @@ CLAIM_SPELLED_FIGURE = re.compile(
     + r"|\b(?:within|after|every|for|over|under|in|at)\s+(?:half\s+)?an?\s+%s\b"
     % CLAIM_SPELLED_TIME
     + r"|\ban?\s+%s\s+(?:later|earlier|apart|before|after|prior)\b" % CLAIM_SPELLED_TIME
+    + r"|\b(?:every|each)\s+(?:other\s+|second\s+|third\s+)?%s\b" % CLAIM_SPELLED_TIME
+    + r"|\b(?:single|double|triple)\s+(?:[\w-]+\s+)?(?:doses?|bolus(?:es)?)\b"
+    + r"|\b(?:twice|thrice|double|triple)\s+the\b|\ba\s+(?:dozen|couple\s+of)\b"
+    + r"|\b(?:halves|thirds?|quarters|fifths?|tenths?)\s+of\s+(?:an?\s+|the\s+)?%s\b"
+    % CLAIM_SPELLED_UNIT
+    + r"|\bq\s?\d+(?:\s?-\s?\d+)?\s?h(?:rs?|ours?)?\b|\bfortnights?\b"
     + r"|\b(?:once|twice|thrice|three times|four times)(?:\s+(?:a|per|each))?"
     r"\s+(?:day|daily|week|weekly|month)\b"
     r"|\b(?:once|twice|thrice)-?\s*(?:daily|weekly)"
-    r"|\b(?:yearly|annually|monthly|fortnightly|every day|each day|every other day|alternate-day)\b"
+    r"|\b(?:yearly|annually|monthly|fortnightly|hourly|nightly|alternate-day)\b"
     r"|\bday[- ]\d+\b",
     re.I,
 )
@@ -347,7 +371,8 @@ def claim_figures(statement, year=None):
         else:
             s = rx.sub(left, s)
     spelled = CLAIM_SPELLED_FIGURE.findall(statement or "")
-    return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(spelled) + len(other)
+    fractions = re.findall(CLAIM_FIGURE_FRACTION, s)
+    return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(fractions) + len(spelled) + len(other)
 
 
 def claim_figure_flag(claim):
