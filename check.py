@@ -173,10 +173,17 @@ CLAIM_LAPSES = {
 # interval or an amount with no number word is a figure too: `every hour`, `each year`, `every
 # second day`, `hourly`, `nightly`, `q8h`, `a fortnight`, `a single dose`, `double the dose`,
 # `thrice the limit`, `a dozen`, `a couple of`, `a tenth of the dose`, `two-thirds of the dose`.
+# So are (#650) a glued plural, variant or dose form (`500mgs`, `3mths`, `2Hr`, `6hourly`,
+# `2puffs`, `q8hrly`), an ordinal in digits or past `third` after `every` (`every 2nd day`,
+# `every fourth day`), a time of day as the interval (`every night`, `each morning`, `nocte`,
+# `mane`, `at bedtime`, `at night`), a ratio by a verb or with a word between (`halve the dose`,
+# `the dose is halved`, `quadruple the`, `half the usual dose`, `a double-dose`, `a quadruple
+# dose`), a number word before a unit symbol (`five mg`), and a short time word after
+# a label's number or a year (`phase 3 mo`, `WS 2023 wks`).
 # Not covered: a bare number word (`give ten`), `daily` or `weekly` alone (`daily life`), `bid`
 # and the like, a single letter against a number other than the units above (`5S`, `3s`), `HR`.
-# On the bank at f2b4525 (2026-12-17, 3,394 claims) it finds a figure in 96% of dose and of
-# threshold claims and flags 56 claims of the other kinds; trial_result and test_accuracy are
+# On the bank at 6edb434 (2026-12-17, 3,394 claims) it finds a figure in 96% of dose and of
+# threshold claims and flags 57 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
 CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
 # What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
@@ -192,8 +199,8 @@ CLAIM_QUANTITY_WORD = (
     r"(?:per|x|daily|nightly|weekly|hourly|orally|intravenously|subcutaneously|po|iv|im|sc|bd"
     r"|tds|qds|at\s+night|-?fold|(?:[\w-]+\s+)?units?|micro\w+|milli\w+|nano\w+|pico\w+"
     r"|kilo\w+|grams?|litres?|liters?|metres?|meters?|joules?|calories?|seconds?|secs?|minutes?"
-    r"|mins?|hours?|hrs?|days?|weeks?|months?|cells?|copies|doses?|tablets?|capsules?|puffs?"
-    r"|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
+    r"|mins?|hours?|hrs?|days?|wks?|weeks?|mos?|mths?|mnths?|months?|yrs?|cells?|copies|doses?"
+    r"|tablets?|capsules?|puffs?|vials?|ampoules?|sachets?|pills?|platelets|neutrophils"
     r"|or\s+(?:more|less|fewer|above|below|higher|lower|greater))"
 )
 CLAIM_YEAR_WORD_BEFORE = r"(?:guidelines?|consensus|update|standards)\b"
@@ -217,10 +224,14 @@ CLAIM_FIGURE_FRACTION = r"[\u00bc-\u00be\u2150-\u215e]"  # ½, ¾, ⅓, ⅛: no 
 # A unit written against its number (#642): `J` and `M` as written (150J, 2M units), and in any
 # case of letters a unit by its form of two letters or more, `cmH2O` (`cmH` once the first name
 # pattern has taken `2O`) or a time word (450ms, 5mU/L, 30sec, 6wk). Any other single letter
-# opens a name (5S, 19S, 1D, 1970s), and so does `HR` (2HRZE/4HR).
+# opens a name (5S, 19S, 1D, 1970s), and so does `HR` (2HRZE/4HR). A unit by its form may take
+# an `s` (500mgs, 5mls), and a dose form or `hourly` counts too (2puffs, 1amp, 6hourly); `Hr`,
+# `Hrs` and `HRS` are units as written (#650).
 CLAIM_GLUED_UNIT = (
-    r"(?:[JM]|(?i:(?=[a-zµμ]{2})(?:" + CLAIM_UNIT_SYMBOL + r"|cmh(?:2o)?|secs?|mins?|hours?|days?"
-    r"|wks?|weeks?|mos?|months?|yrs?|years?)))\b"
+    r"(?:[JM]|[Hh]rs?|HRS|(?i:(?=[a-zµμ]{2})(?:(?:" + CLAIM_UNIT_SYMBOL + r"|cmh(?:2o)?)s?"
+    r"|secs?|mins?|hours?|hourly|hrly|days?|wks?|weeks?|mos?|mths?|mnths?|months?|yrs?|years?"
+    r"|puffs?|tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|drops?|doses?|sprays?"
+    r"|sachets?|pills?)))\b"
 )
 CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
@@ -312,20 +323,31 @@ CLAIM_SPELLED_UNIT = (
     r"|inhalations?|suppositor(?:y|ies)|patch(?:es)?|bolus(?:es)?|times)"
 )
 CLAIM_SPELLED_TIME = r"(?:minute|hour|day|week|month|year)"
+CLAIM_SPELLED_ORDINAL = (
+    r"(?:other|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twelfth"
+    r"|\d{1,2}(?:st|nd|rd|th))"
+)
+CLAIM_TIME_OF_DAY = r"(?:night|morning|evening|afternoon|bedtime)"
 CLAIM_SPELLED_FIGURE = re.compile(
     r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:[\w-]+\s+)?%s\b"
     % (CLAIM_WORD_NUM, CLAIM_WORD_NUM, CLAIM_SPELLED_UNIT)
-    + r"|\b(?:half|quarter)\s+(?:(?:of\s+)?(?:an?|the)\s+)?%s\b" % CLAIM_SPELLED_UNIT
+    + r"|\b%s\s+(?:(?-i:%s)|(?=[a-zµμ]{2})%s\b)"
+    % (CLAIM_WORD_NUM, CLAIM_FIGURE_UNIT, CLAIM_UNIT_SYMBOL)
+    + r"|\b(?:half|quarter)\s+(?:(?:of\s+)?(?:an?|the)\s+)?(?:[\w-]+\s+)?%s\b" % CLAIM_SPELLED_UNIT
     + r"|\b(?:hundred|thousand|million)\b"
     + r"|\b(?:within|after|every|for|over|under|in|at)\s+(?:half\s+)?an?\s+%s\b"
     % CLAIM_SPELLED_TIME
     + r"|\ban?\s+%s\s+(?:later|earlier|apart|before|after|prior)\b" % CLAIM_SPELLED_TIME
-    + r"|\b(?:every|each)\s+(?:other\s+|second\s+|third\s+)?%s\b" % CLAIM_SPELLED_TIME
-    + r"|\b(?:single|double|triple)\s+(?:[\w-]+\s+)?(?:doses?|bolus(?:es)?)\b"
-    + r"|\b(?:twice|thrice|double|triple)\s+the\b|\ba\s+(?:dozen|couple\s+of)\b"
-    + r"|\b(?:halves|thirds?|quarters|fifths?|tenths?)\s+of\s+(?:an?\s+|the\s+)?%s\b"
+    + r"|\b(?:every|each)\s+(?:%s\s+)?(?:%s|%s)\b"
+    % (CLAIM_SPELLED_ORDINAL, CLAIM_SPELLED_TIME, CLAIM_TIME_OF_DAY)
+    + r"|\b(?:nocte|mane)\b|\bat\s+(?:bedtime|night)\b"
+    + r"|\b(?:single|double|triple|quadruple)[\s-]+(?:[\w-]+\s+)?(?:doses?|bolus(?:es)?)\b"
+    + r"|\b(?:twice|thrice|double|triple|quadruple)\s+the\b|\ba\s+(?:dozen|couple\s+of)\b"
+    + r"|\b(?:halve|halving|doubling|tripling|quadrupling)\s+(?:the|an?|its|their|each|every)\b"
+    + r"|\b(?:halved|doubled|tripled|quadrupled)\b"
+    + r"|\b(?:halves|thirds?|quarters|fifths?|tenths?)\s+of\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+)?%s\b"
     % CLAIM_SPELLED_UNIT
-    + r"|\bq\s?\d+(?:\s?-\s?\d+)?\s?h(?:rs?|ours?)?\b|\bfortnights?\b"
+    + r"|\bq\s?\d+(?:\s?-\s?\d+)?\s?h(?:rs?|ours?|r?ly|ourly)?\b|\bfortnights?\b"
     + r"|\b(?:once|twice|thrice|three times|four times)(?:\s+(?:a|per|each))?"
     r"\s+(?:day|daily|week|weekly|month)\b"
     r"|\b(?:once|twice|thrice)-?\s*(?:daily|weekly)"

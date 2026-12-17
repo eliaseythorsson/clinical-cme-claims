@@ -188,6 +188,43 @@ class Queue(unittest.TestCase):
             sorted(["w%d" % i for i in range(len(waits))] + ["n0"]),
         )
 
+    def test_the_figure_forms_of_issue_650_wait(self):
+        """clinical-cme#650: glued plurals and dose forms, an ordinal or a time of day as the
+        interval, a ratio by a verb or with a word between, a number word before a unit symbol,
+        a label's number with a short time word; names and plain words stay as they were."""
+        waits = [
+            "Give 500mgs.",
+            "Refit after 3mths.",
+            "Refit after 2Hr.",
+            "Give Sprocketol 6hourly.",
+            "Give 2puffs.",
+            "Refit every 2nd day.",
+            "Refit every fourth day.",
+            "Give Sprocketol every night.",
+            "Give Sprocketol at night.",
+            "Give Sprocketol nocte.",
+            "Refit widgets that hum at night.",
+            "The dose should be halved.",
+            "Give a quadruple dose.",
+            "Halve the dose.",
+            "Give half the usual dose.",
+            "Give a double-dose.",
+            "Give five mg.",
+            "Repeat at phase 3 mo.",
+        ]
+        passes = [
+            "Offer the 2HRZE/4HR course and a 3rd-generation sprocket.",
+            "Offer quadruple sprocket therapy.",
+        ]
+        self.bank(
+            [claim("w%d" % i, kind="recommendation", statement=st) for i, st in enumerate(waits)]
+            + [claim("p%d" % i, kind="recommendation", statement=st) for i, st in enumerate(passes)]
+        )
+        q = signing_queue.build(self.root, now="2026-12-17T00:00:00Z")
+        self.assertEqual(
+            sorted(e["id"] for e in q["claims"]), sorted("w%d" % i for i in range(len(waits)))
+        )
+
     def test_the_figure_forms_of_issue_642_wait(self):
         """clinical-cme#642: a unit against its number, a vulgar fraction, an interval or an
         amount with no number word; names a digit opens stay names."""
