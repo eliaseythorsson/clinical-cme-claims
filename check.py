@@ -176,15 +176,14 @@ CLAIM_LAPSES = {
 # So are (#650) a glued plural, variant or dose form (`500mgs`, `3mths`, `2Hr`, `6hourly`,
 # `2puffs`, `q8hrly`), an ordinal in digits or past `third` after `every` (`every 2nd day`,
 # `every fourth day`), a time of day as the interval (`every night`, `each morning`, `nocte`,
-# `mane`, `at bedtime`, and `at night` after a verb that gives a dose: `give … at night`), a ratio
-# by a verb or with a word between (`halve the dose`, `quadruple the`, `half the usual dose`,
-# `a double-dose`), a number word before a unit symbol (`five mg`), and a short time word after
+# `mane`, `at bedtime`, `at night`), a ratio by a verb or with a word between (`halve the dose`,
+# `the dose is halved`, `quadruple the`, `half the usual dose`, `a double-dose`, `a quadruple
+# dose`), a number word before a unit symbol (`five mg`), and a short time word after
 # a label's number or a year (`phase 3 mo`, `WS 2023 wks`).
 # Not covered: a bare number word (`give ten`), `daily` or `weekly` alone (`daily life`), `bid`
-# and the like, a single letter against a number other than the units above (`5S`, `3s`), `HR`,
-# and `at night` with no verb that gives a dose before it (`widgets that hum at night`).
+# and the like, a single letter against a number other than the units above (`5S`, `3s`), `HR`.
 # On the bank at 6edb434 (2026-12-17, 3,394 claims) it finds a figure in 96% of dose and of
-# threshold claims and flags 56 claims of the other kinds; trial_result and test_accuracy are
+# threshold claims and flags 57 claims of the other kinds; trial_result and test_accuracy are
 # never flagged.
 CLAIM_FIGURE_UNIT = r"(?:mg|mcg|µg|μg|g|kg|ng|mL|ml|L|l|h|hr|hrs|min|d|mmol|mEq|IU|U|(?i:units?)|mmHg|bpm|cm|mm|m)\b"
 # What reads as a quantity after a number from 1900 to 2099, whatever stands before it: a unit of
@@ -329,10 +328,6 @@ CLAIM_SPELLED_ORDINAL = (
     r"|\d{1,2}(?:st|nd|rd|th))"
 )
 CLAIM_TIME_OF_DAY = r"(?:night|morning|evening|afternoon|bedtime)"
-CLAIM_DOSE_VERB = (
-    r"(?:give[ns]?|giving|take[ns]?|taking|administer(?:ed|s)?|dosed?|dosing|inhale[ds]?|inject(?:ed|s)?"
-    r"|apply|applied|use[ds]?)"
-)
 CLAIM_SPELLED_FIGURE = re.compile(
     r"\b%s(?:\s+(?:to|or)\s+%s)?\s+(?:[\w-]+\s+)?%s\b"
     % (CLAIM_WORD_NUM, CLAIM_WORD_NUM, CLAIM_SPELLED_UNIT)
@@ -345,10 +340,11 @@ CLAIM_SPELLED_FIGURE = re.compile(
     + r"|\ban?\s+%s\s+(?:later|earlier|apart|before|after|prior)\b" % CLAIM_SPELLED_TIME
     + r"|\b(?:every|each)\s+(?:%s\s+)?(?:%s|%s)\b"
     % (CLAIM_SPELLED_ORDINAL, CLAIM_SPELLED_TIME, CLAIM_TIME_OF_DAY)
-    + r"|\b(?:nocte|mane)\b|\bat\s+bedtime\b|\b%s\b[^.;:]{0,40}?\bat\s+night\b" % CLAIM_DOSE_VERB
-    + r"|\b(?:single|double|triple)[\s-]+(?:[\w-]+\s+)?(?:doses?|bolus(?:es)?)\b"
+    + r"|\b(?:nocte|mane)\b|\bat\s+(?:bedtime|night)\b"
+    + r"|\b(?:single|double|triple|quadruple)[\s-]+(?:[\w-]+\s+)?(?:doses?|bolus(?:es)?)\b"
     + r"|\b(?:twice|thrice|double|triple|quadruple)\s+the\b|\ba\s+(?:dozen|couple\s+of)\b"
     + r"|\b(?:halve|halving|doubling|tripling|quadrupling)\s+(?:the|an?|its|their|each|every)\b"
+    + r"|\b(?:halved|doubled|tripled|quadrupled)\b"
     + r"|\b(?:halves|thirds?|quarters|fifths?|tenths?)\s+of\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+)?%s\b"
     % CLAIM_SPELLED_UNIT
     + r"|\bq\s?\d+(?:\s?-\s?\d+)?\s?h(?:rs?|ours?|r?ly|ourly)?\b|\bfortnights?\b"

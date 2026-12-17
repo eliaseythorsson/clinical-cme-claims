@@ -203,6 +203,9 @@ class Queue(unittest.TestCase):
             "Give Sprocketol every night.",
             "Give Sprocketol at night.",
             "Give Sprocketol nocte.",
+            "Refit widgets that hum at night.",
+            "The dose should be halved.",
+            "Give a quadruple dose.",
             "Halve the dose.",
             "Give half the usual dose.",
             "Give a double-dose.",
@@ -211,7 +214,6 @@ class Queue(unittest.TestCase):
         ]
         passes = [
             "Offer the 2HRZE/4HR course and a 3rd-generation sprocket.",
-            "Refit widgets that hum at night.",
             "Offer quadruple sprocket therapy.",
         ]
         self.bank(
