@@ -398,6 +398,19 @@ class Lapse(Base):
         )
         self.assertEqual(json.loads(self.lapse("--checks", path)[1])["one_set_only"], [])
 
+    def test_a_tag_whose_sets_name_different_successors_waits_for_the_owner(self):
+        # clinical-cme#663: every set says superseded, but by two successors: neither is taken
+        self.successors({})
+        path = self.checks(International=NEW, Europe="Widget-Guideline 2026")
+        self.assertEqual(audit.read_checks(path), ({}, ["Widget-Guideline 2020"]))
+        got = json.loads(self.lapse("--checks", path)[1])
+        self.assertEqual((got["lapsed"], got["one_set_only"]), ([], ["Widget-Guideline 2020"]))
+        # successors that differ only by the fold agree: the first set's spelling is taken
+        path = self.checks(International=NEW, Europe=NEW.upper())
+        self.assertEqual(
+            audit.read_checks(path), ({audit._key(OLD): ("Widget-Guideline 2020", NEW)}, [])
+        )
+
     def test_a_tag_that_is_its_own_successor_is_neither_lapsed_nor_listed(self):
         # every vote says superseded, by the tag itself once folded: nothing to lapse, nor to list
         self.successors({})
