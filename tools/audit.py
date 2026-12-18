@@ -33,8 +33,9 @@ builds a file by hand (clinical-cme#517):
   (`why: set`), is left out of that vote, and the successor is the edition's (clinical-cme#583). A
   tag superseded in one set and not in another, or by a region only, was replaced by a guideline
   more appropriate for that region, not by a new edition: it is printed under `one_set_only` and
-  nothing of it lapses unless the owner confirms it in `successors.json`. Where the two sources
-  name different successors for one tag, the owner's row holds.
+  nothing of it lapses unless the owner confirms it in `successors.json`; so too a tag whose
+  edition answers name different successors (clinical-cme#663). Where the two sources name
+  different successors for one tag, the owner's row holds.
 
 A claim is matched by its `source.title`, which holds the guideline's tag in the bank's short
 style, with the engine's rule for a title (`check._claim_title`: case, white space and
@@ -187,11 +188,12 @@ def read_checks(path):
     or has none (filed before #502). A record superseded by a region's guideline (`why: region`),
     or by a set's own line that may be one (`why: set`), replaces the tag in that set alone and
     is left out of the vote (#583). A tag is taken when it has a vote and every vote says
-    `superseded` and names a successor that is not blank: a new edition is one everywhere. The
-    successor is the first vote's; a tag that is its own successor is not taken. A tag that a
-    record says `superseded` and that is not taken is listed, for the owner. ValueError, naming
-    the file, when it cannot be read or is not that file: an object whose `sets` is an object of
-    sets, each with a list `records` of objects with a non-empty `tag`."""
+    `superseded` and names a successor that is not blank, the same one by `_key` (#663): a new
+    edition is one everywhere. The successor is the first vote's; a tag that is its own successor
+    is not taken. A tag that a record says `superseded` and that is not taken is listed, for the
+    owner, as is one whose votes name different successors. ValueError, naming the file, when it
+    cannot be read or is not that file: an object whose `sets` is an object of sets, each with a
+    list `records` of objects with a non-empty `tag`."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -216,9 +218,10 @@ def read_checks(path):
     found, one_set_only = {}, []
     for key, rows in seen.items():
         votes = [new for _tag, new, vote in rows if vote]
-        if votes and all(votes) and _key(votes[0]) != key:
+        agreed = votes and all(votes) and len({_key(new) for new in votes}) == 1
+        if agreed and _key(votes[0]) != key:
             found[key] = (rows[0][0], votes[0])
-        elif any(new for _tag, new, _vote in rows) and not (votes and all(votes)):
+        elif any(new for _tag, new, _vote in rows) and not agreed:
             one_set_only.append(rows[0][0])
     return found, sorted(one_set_only)
 

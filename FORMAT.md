@@ -187,7 +187,8 @@ are written as ordinary readings, and the usual rules raise or contest standings
   is new everywhere, while a guideline more appropriate for one region replaces the tag in that
   set alone, so a record superseded by a region (`why: region`, or `why: set`: a set's own line
   that may be one) is left out of the vote and its successor is never taken (clinical-cme#583).
-  Such a tag is printed under `one_set_only` and waits for the owner. Where both sources
+  Such a tag is printed under `one_set_only` and waits for the owner, as is one whose edition
+  answers name different successors (clinical-cme#663). Where both sources
   name a tag, the owner's row holds.
 
 **Confirming an edition** is done in a session with the owner, never by a scheduled task: he
