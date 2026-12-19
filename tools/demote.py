@@ -3,7 +3,7 @@
 """The weekly demote (eliaseythorsson/clinical-cme#426, ADR 0033). Standard library only, Python
 3.8+.
 
-    python3 tools/demote.py [--date YYYY-MM-DD]
+    python3 tools/demote.py
 
 Reads every claims and readings file, counts the readings on their claims (a reading dated on or
 before a claim's `signed` date counts as before the signature), and runs `claims_reduce`
@@ -25,13 +25,10 @@ import bank as B  # noqa: E402 -- tools/bank.py, beside this file
 from bank import check  # noqa: E402
 
 
-def demote(root=B.ROOT, points=None, date=None):
+def demote(root=B.ROOT, points=None):
     points = check.load_points() if points is None else points
     bank, order, _ = B.read_bank(root, points)
-    action = {"type": "demote"}
-    if date:
-        action["date"] = date
-    bank = check.claims_reduce(bank, action, points=points)
+    bank = check.claims_reduce(bank, {"type": "demote"}, points=points)
     hit = list(bank["changed"])
     subs = {check.claim_subtopic(str(B.find(bank, cid)["point"])) for cid in hit}
     written = B.write_bank(bank, order, subs, root=root)
@@ -42,10 +39,11 @@ def demote(root=B.ROOT, points=None, date=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="The weekly demote of signed claims.")
-    parser.add_argument("--date", help="the job's date, YYYY-MM-DD")
+    # the rule reads no date (clinical-cme#691); still taken, for a task that passes one
+    parser.add_argument("--date", help=argparse.SUPPRESS)
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    out = demote(root=args.root, date=args.date)
+    out = demote(root=args.root)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 1 if out["problems"] else 0
 
