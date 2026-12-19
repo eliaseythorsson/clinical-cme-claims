@@ -15,7 +15,12 @@ it. This command takes the line out instead, word for word, and keeps it:
   cut in two moves as its two pieces, one after the other, so the line is whole again there);
 - the readings of a claim that is set aside go with it (a reading of no claim is refused too);
 - `quarantine/log.jsonl` gets one line for each: `{at, file, line, claim, why, follows}`, `why`
-  the check's own reasons, `follows` true for a reading that left only because its claim did.
+  the check's own reasons, `follows` true for a line that left only with another: a reading
+  of a claim set aside, or a later piece of a text that a line separator cut.
+
+A claim's readings can follow it only when the line still says whose it is: a whole JSON line,
+a text cut by a line separator (its pieces joined are the line again), or a line cut short that
+still names its id. The readings of a line that names no id are counted as faults of their own.
 
 Nothing under `quarantine/` is read by the check, the tools or a round. To put a line back,
 mend it and move it into its file by a pull request (FORMAT.md, "Lines set aside").
@@ -23,12 +28,16 @@ mend it and move it into its file by a pull request (FORMAT.md, "Lines set aside
 It is a rescue for the odd line, not a way past the check, so it holds two limits and sets
 nothing aside beyond them:
 
-- at most `--max` lines with a fault of their own in one run (QUARANTINE_MAX; readings that
-  only follow their claim are not counted). More than a handful at once means the check
+- at most `--max` lines with a fault of their own in one run (QUARANTINE_MAX; lines that
+  only follow another are not counted). More than a handful at once means the check
   changed or a tool is at fault, not the lines: a person looks first;
 - the bank must check clean once the lines are out. What is not a line's fault (an id held by
   two files, a file in the wrong place or of no sub-topic, a file that is not UTF-8, a standing
   its readings do not show) cannot be set aside. Then every file is put back as it was.
+
+The quarantine's files are written first and the bank's last, and a write that fails (a full
+disk, a file where the folder goes) puts every file back as it was: a line leaves its file
+only once it is kept.
 
 The report: `quarantined` (one object a line: `file`, `line`, `claim`, `why`, `follows`),
 `written` (the paths changed), `problems` (what is still refused; empty when clean) and `error`
@@ -58,6 +67,7 @@ QUARANTINE_MAX = 5  # lines with a fault of their own set aside in one run
 WHY_MAX = 300  # characters of one reason kept in the log
 LOGGED = ("file", "line", "claim", "why", "follows")  # of a line set aside: report and log
 LINE_RE = re.compile(r"line (\d+): (.*)", re.DOTALL)
+ID_RE = re.compile(r'"id"\s*:\s*"([^"\\]{1,200})"')  # the id a line cut short still names
 
 
 def now():
@@ -111,6 +121,48 @@ def _files(root, folder):
     return out
 
 
+def _is_json(piece):
+    try:
+        json.loads(piece)
+    except ValueError:
+        return False
+    return True
+
+
+def _claim_lines(pieces, refused):
+    """{line number: (claim id or None, whether it only continues the line before)} of a claims
+    file's refused lines. A line the check could not read still says whose it is, so that its
+    readings can follow it: a text that a line separator cut in pieces is one line again when
+    the pieces are joined (the first piece is the line, the others continue it and are not
+    counted), and a line cut short still names its id at its start."""
+    out, lines, i = {}, sorted(refused), 0
+    while i < len(lines):
+        n = lines[i]
+        cid = _value(pieces[n - 1], "id")
+        if cid is None and not _is_json(pieces[n - 1]):
+            j, joined = i, pieces[n - 1]
+            while j + 1 < len(lines) and lines[j + 1] == lines[j] + 1:
+                j += 1
+                joined += pieces[lines[j] - 1]
+                try:  # not strict: a control character in a text is what cut the line
+                    whole = json.loads(joined, strict=False)
+                except ValueError:
+                    continue
+                cid = whole.get("id") if isinstance(whole, dict) else None
+                cid = cid if isinstance(cid, str) else None
+                break
+            if cid is not None:
+                for k in range(i, j + 1):
+                    out[lines[k]] = (cid, k > i)
+                i = j + 1
+                continue
+            m = ID_RE.search(pieces[n - 1])
+            cid = m.group(1) if m else None
+        out[n] = (cid, False)
+        i += 1
+    return out
+
+
 def plan(root=B.ROOT, points=None):
     """(the lines the check refuses, the files without them): ([{file, line, claim, why,
     follows, text}], {path: text}). Raises UnicodeDecodeError or OSError on a file that cannot
@@ -118,17 +170,16 @@ def plan(root=B.ROOT, points=None):
     points = check.load_points() if points is None else points
     found, after, kept, gone = [], {}, {}, {}
 
-    def take(rel, text, refused, claim_of, follows=lambda cid: False):
-        pieces = text.splitlines(keepends=True)
+    def take(rel, pieces, refused, lines):
         for n in sorted(refused):
-            cid = claim_of(pieces[n - 1])
+            cid, follows = lines[n]
             found.append(
                 {
                     "file": rel,
                     "line": n,
                     "claim": cid,
                     "why": [w[:WHY_MAX] for w in refused[n]],
-                    "follows": follows(cid),
+                    "follows": follows,
                     "text": pieces[n - 1],
                 }
             )
@@ -140,21 +191,22 @@ def plan(root=B.ROOT, points=None):
         refused = _refused(problems)
         kept[sub] = {c["id"]: c for c in claims}
         pieces = text.splitlines(keepends=True)
+        lines = _claim_lines(pieces, refused)
         # the ids that leave the file: a second line of an id whose first stays takes no reading
-        ids = {_value(pieces[n - 1], "id") for n in refused}
+        ids = {cid for cid, _ in lines.values()}
         gone[sub] = {cid for cid in ids if cid is not None and cid not in kept[sub]}
-        take(rel, text, refused, lambda piece: _value(piece, "id"))
+        take(rel, pieces, refused, lines)
     for rel, sub, text in _files(root, check.BANK_READINGS_FOLDER):
         if sub not in kept:
             continue  # readings with no claims file: the file's fault, left for the check
         _, problems = check.read_readings_file(text, points=points, point=sub, claims=kept[sub])
-        take(
-            rel,
-            text,
-            _refused(problems),
-            lambda piece: _value(piece, "claim"),
-            lambda cid, sub=sub: cid in gone[sub],
-        )
+        refused = _refused(problems)
+        pieces = text.splitlines(keepends=True)
+        lines = {}
+        for n in refused:
+            cid = _value(pieces[n - 1], "claim")
+            lines[n] = (cid, cid in gone[sub])
+        take(rel, pieces, refused, lines)
     return found, after
 
 
@@ -194,51 +246,52 @@ def quarantine(root=B.ROOT, points=None, limit=QUARANTINE_MAX, at=None, dry_run=
             "not the lines; nothing set aside" % (len(own), limit)
         )
         return out
-    writes = dict(after)
     added = {}
     for f in found:
         rel = QUARANTINE_FOLDER + "/" + f["file"]
         added[rel] = added.get(rel, "") + f["text"] + ("" if _ended(f["text"]) else "\n")
     log = QUARANTINE_FOLDER + "/" + QUARANTINE_LOG
     added[log] = "".join(
-        json.dumps(
-            {"at": at, **{k: f[k] for k in LOGGED}},
-            ensure_ascii=True,
-        )
-        + "\n"
-        for f in found
+        json.dumps({"at": at, **{k: f[k] for k in LOGGED}}, ensure_ascii=True) + "\n" for f in found
     )
-    before = {}
+    paths = {rel: os.path.join(root, *rel.split("/")) for rel in list(added) + list(after)}
+    try:  # every file as it is, before the first write
+        before = {rel: _read(p) if os.path.isfile(p) else None for rel, p in paths.items()}
+    except (OSError, UnicodeDecodeError) as e:
+        out["problems"] = clean()
+        out["error"] = "a file under %s/ cannot be read (%s): nothing set aside" % (
+            QUARANTINE_FOLDER,
+            type(e).__name__,
+        )
+        return out
+    writes = {}  # the quarantine's files first, the bank's last: a line leaves once it is kept
     for rel, text in added.items():
-        path = os.path.join(root, *rel.split("/"))
-        before[rel] = _read(path) if os.path.isfile(path) else None
         held = before[rel] or ""
         writes[rel] = held + ("" if not held or _ended(held[-1]) else "\n") + text
+    writes.update(after)
     out["quarantined"] = [{k: f[k] for k in LOGGED} for f in found]
     out["written"] = sorted(writes)
     if dry_run:
         out["problems"] = clean()  # nothing was written: the bank is as refused as it was
         return out
-    for rel in after:
-        before[rel] = _read(os.path.join(root, *rel.split("/")))
-    for rel, text in writes.items():
-        _write(os.path.join(root, *rel.split("/")), text)
-    out["problems"] = clean()
+    try:
+        for rel, text in writes.items():
+            _write(paths[rel], text)
+        out["problems"] = clean()
+    except OSError as e:  # a full disk, a file where the folder goes: every file as it was
+        _restore(root, paths, before)
+        out.update(
+            quarantined=[],
+            written=[],
+            problems=clean(),
+            error="the lines could not be written (%s): nothing set aside" % type(e).__name__,
+        )
+        return out
+    except BaseException:
+        _restore(root, paths, before)
+        raise
     if out["problems"]:  # not the lines' fault alone: every file as it was
-        for rel, text in before.items():
-            path = os.path.join(root, *rel.split("/"))
-            if text is None:
-                os.remove(path)
-            else:
-                _write(path, text)
-        for rel in sorted(before, reverse=True):  # a folder this run made, now empty
-            folder = os.path.dirname(os.path.join(root, *rel.split("/")))
-            top = os.path.abspath(root)
-            while (
-                os.path.abspath(folder) != top and os.path.isdir(folder) and not os.listdir(folder)
-            ):
-                os.rmdir(folder)
-                folder = os.path.dirname(folder)
+        _restore(root, paths, before)
         out.update(
             quarantined=[],
             written=[],
@@ -246,6 +299,22 @@ def quarantine(root=B.ROOT, points=None, limit=QUARANTINE_MAX, at=None, dry_run=
             "nothing set aside" % len(out["problems"]),
         )
     return out
+
+
+def _restore(root, paths, before):
+    """Every file of `before` ({path relative to root: text, or None for a file that was not
+    there}) as it was, and no folder this run made left empty."""
+    for rel, text in before.items():
+        if text is not None:
+            _write(paths[rel], text)
+        elif os.path.isfile(paths[rel]):
+            os.remove(paths[rel])
+    top = os.path.abspath(root)
+    for rel in sorted(before, reverse=True):
+        folder = os.path.dirname(paths[rel])
+        while os.path.abspath(folder) != top and os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
 
 
 def main(argv=None):
