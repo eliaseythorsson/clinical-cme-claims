@@ -17,6 +17,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
 - `tools/audit.py`: the weekly audit (clinical-cme#457): `sample` draws 50 claims for a reader to
   check against their source, stratified by kind, leaving out those read in the last 8 weeks;
+  `file` files the readings that come back through the format's own transition, which raises
+  or contests the standings (clinical-cme#687);
   `lapse` lapses the recommendation and threshold claims of a guideline with a new edition: one
   the owner confirmed (`successors.json`) or one the central guideline checks found superseded in
   every set's edition answer, a region's own guideline left out (`--checks`; FORMAT.md, "The

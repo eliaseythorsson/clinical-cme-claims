@@ -272,6 +272,136 @@ def reading(cid="c1", rnd=R1, verdict="agree", **fields):
     return out
 
 
+class TheStandings(unittest.TestCase):
+    """A claim's standing agrees with its readings (clinical-cme#687)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def write(self, rel, rows):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        return path
+
+    def bank(self, claims, readings):
+        return (
+            self.write("claims/RHEUM/RHEUM-01b.jsonl", claims),
+            self.write("readings/RHEUM/RHEUM-01b.jsonl", readings),
+        )
+
+    def found(self, paths, **kw):
+        return check.check(paths, points=POINTS, root=self.root, **kw)[0]
+
+    def test_a_checked_claim_with_an_agreeing_reading_is_a_problem(self):
+        paths = self.bank([claim(), claim(id="c2")], [reading()])
+        found = self.found(paths)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith(paths[0] + ": claim c1 is checked"), found)
+        self.assertIn("make it corroborated", found[0])
+        self.bank([claim(standing="corroborated"), claim(id="c2")], [reading()])
+        self.assertEqual(self.found(paths), [])
+
+    def test_a_reading_that_disagrees_contests_a_checked_or_corroborated_claim(self):
+        for standing in ("checked", "corroborated"):
+            paths = self.bank([claim(standing=standing)], [reading(verdict="disagree")])
+            found = self.found(paths)
+            self.assertEqual(len(found), 1, found)
+            self.assertIn("claim c1 is %s and its readings make it contested" % standing, found[0])
+        paths = self.bank([claim()], [reading(), reading(rnd=R2, verdict="disagree")])
+        self.assertIn("make it contested", self.found(paths)[0])
+        self.bank([claim(standing="contested")], [reading(), reading(rnd=R2, verdict="disagree")])
+        self.assertEqual(self.found(paths), [])
+
+    def test_the_standings_a_reading_does_not_change_are_not_judged(self):
+        both = [reading(), reading(rnd=R2, verdict="disagree")]
+        for standing, more in (
+            ("signed", {"signed": "2026-12-13"}),
+            ("contested", {}),
+            ("withdrawn", {}),
+            ("lapsed", {}),
+        ):
+            paths = self.bank([claim(standing=standing, **more)], both)
+            self.assertEqual(self.found(paths), [], standing)
+
+    def test_the_problem_holds_no_text_of_the_claim_or_the_reading(self):
+        paths = self.bank([claim()], [reading(verdict="disagree")])
+        line = self.found(paths)[0]
+        self.assertNotIn("Colchicine", line)
+        self.assertNotIn("0.5 mg", line)
+
+    def test_either_file_alone_finds_it_and_both_find_it_once(self):
+        claims, readings = self.bank([claim()], [reading()])
+        for paths in ([claims], [readings], [claims, readings], [readings, claims]):
+            found = self.found(paths)
+            self.assertEqual(len(found), 1, (paths, found))
+            self.assertTrue(found[0].startswith(claims + ": claim c1"), found)
+        self.assertEqual(self.found([claims, readings], standings=False), [])
+
+    def test_a_claims_file_with_no_readings_file_passes(self):
+        self.assertEqual(self.found([self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim()])]), [])
+
+    def test_a_reading_of_another_claim_does_not_bind(self):
+        paths = self.bank([claim(), claim(id="c2", standing="corroborated")], [reading("c2")])
+        self.assertEqual(self.found(paths), [])
+        self.assertEqual(check.claim_counted_readings(claim(), [reading("c2")]), [])
+
+    def test_only_readings_after_the_latest_edit_bind(self):
+        edited = claim(
+            history=[
+                {"at": "2026-12-10", "statement": "An earlier wording of the widget claim."},
+                {
+                    "at": "2026-12-14T09:00:00Z",
+                    "statement": "A second wording of the widget claim.",
+                },
+            ]
+        )
+        self.assertEqual(check.claim_problems(edited, points=POINTS), [])
+        for date, due in (
+            ("2026-12-12", None),
+            ("2026-12-14", None),
+            ("2026-12-15", "corroborated"),
+        ):
+            self.assertEqual(check.claim_standing_due(edited, [reading(date=date)]), due, date)
+        early = reading(verdict="disagree", date="2026-12-13")
+        self.assertIsNone(check.claim_standing_due(edited, [early]))
+        paths = self.bank([edited], [early, reading(rnd=R2, date="2026-12-14")])
+        self.assertEqual(self.found(paths), [])
+        self.bank([edited], [early, reading(rnd=R2, date="2026-12-15")])
+        self.assertEqual(len(self.found(paths)), 1)
+
+    def test_the_writers_own_reading_and_a_rounds_second_do_not_count(self):
+        mine = claim(round=WRITER)
+        self.assertEqual(check.claim_counted_readings(mine, [reading(rnd=WRITER)]), [])
+        self.assertIsNone(check.claim_standing_due(mine, [reading(rnd=WRITER)]))
+        self.assertEqual(len(check.claim_counted_readings(claim(), [reading(rnd=WRITER)])), 1)
+        twice = [reading(date="2026-12-15", verdict="disagree"), reading(date="2026-12-14")]
+        counted = check.claim_counted_readings(claim(), twice)
+        self.assertEqual([r["date"] for r in counted], ["2026-12-14"])  # the earlier, once
+        self.assertEqual(check.claim_standing_due(claim(), twice), "corroborated")
+
+    def test_the_check_and_the_reducer_name_the_same_standing(self):
+        cases = (
+            ("checked", [reading()]),
+            ("checked", [reading(verdict="disagree")]),
+            ("checked", [reading(), reading(rnd=R2, verdict="disagree")]),
+            ("checked", [reading(verdict="disagree"), reading(rnd=R2)]),
+            ("corroborated", [reading()]),
+            ("corroborated", [reading(verdict="disagree")]),
+            ("contested", [reading()]),
+        )
+        for standing, readings in cases:
+            c = claim(standing=standing)
+            bank = check.new_bank([check.claim_record(c)])
+            for r in readings:
+                bank = check.claims_reduce(bank, {"type": "read", "reading": r}, points=POINTS)
+            after = bank["claims"][0]["standing"]
+            due = check.claim_standing_due(c, readings)
+            self.assertEqual(due or standing, after, (standing, readings))
+
+
 class TheUrlGuards(unittest.TestCase):
     def test_http_and_private_addresses_are_refused(self):
         for url in (
@@ -315,6 +445,10 @@ class TheReadings(TheBank):
         self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim(round=WRITER), claim(id="c2")])
 
     def test_good_readings_beside_their_claims(self):
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [claim(round=WRITER, standing="contested"), claim(id="c2", standing="corroborated")],
+        )
         self.write(
             "readings/RHEUM/RHEUM-01b.jsonl",
             [reading(), reading(rnd=R2, verdict="disagree"), reading("c2", rnd=WRITER)],

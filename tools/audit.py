@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """The weekly audit (eliaseythorsson/clinical-cme#457, spec #454). Standard library only, Python
-3.8+. Two commands; both print ids and counts, never a claim's text.
+3.8+. Three commands; all print ids and counts, never a claim's text.
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8]
                                   [--date YYYY-MM-DD]
+    python3 tools/audit.py file [--readings FILE] [--dry-run]
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws a random sample of the bank's claims for a reader to check against their source.
@@ -16,6 +17,25 @@ line printed is a JSON object: `sampled`, `by_kind`, `pool`, `excluded_recent` a
 that object with one key more, `claims`: a list, one object a claim in the order of `ids`, with
 these keys and no others: `id`, `point`, `kind`, `source` (the claim's source object), `url`,
 `locator`.
+
+`file` files the readings that came back, through the format's own transition (`claims_reduce`
+"read"), as the nightly merge does for a submission's (clinical-cme#687). FILE holds one reading
+a line (FORMAT.md, "Readings"). Each is checked as a reading of its claim in the bank and counted
+on it, one sub-topic at a time: one that agrees makes a checked claim corroborated, one that
+disagrees makes it contested (a signed claim stays signed, marked by its readings for the weekly
+demote); the reading is appended to `readings/<DOMAIN>/<sub-topic>.jsonl` and the claims file is
+written when a standing changed. A round's second reading of a claim is dropped; a reading that
+is not one, of no claim in the bank, from the round that wrote the claim, or of a withdrawn or
+lapsed claim is refused, named under `refused` by claim, point and reason, and nothing of it is
+written. No session copies a reading into `readings/` by hand. Before FILE's, the command applies
+the readings already in `readings/` that their claim's standing does not show (those `check.py`
+names: `check.claim_standing_due`), the same way; without `--readings` it does that alone. The
+report: `filed` (readings appended), `dropped`, `refused`, `applied` (claims whose readings in
+`readings/` were applied), `corroborated` and `contested` (the ids whose standing changed),
+`written`, `problems`. With `--dry-run` nothing is written. A bank that does not check clean
+before the change, a standing its readings do not show apart, is refused and nothing is written.
+Exit 0 when the bank checks clean after the change, 1 when it does not, 2 for a readings file
+that cannot be read or a bank that is not clean.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed. It has two sources, and this command reads both itself, so no session
@@ -295,8 +315,120 @@ def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
     }
 
 
+def _bank_folders(root):
+    folders = [os.path.join(root, f) for f in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER)]
+    return [f for f in folders if os.path.isdir(f)]
+
+
+def _subtopic(c):
+    return check.claim_subtopic(str(c.get("point")))
+
+
+def _read_one(bank, sub, cid, reading, points):
+    """(`bank` after `claims_reduce` "read" of `reading` run on the claims of sub-topic `sub`
+    alone, since an id is unique in its file only; whether it counted; the reducer's line)."""
+    mine = [c for c in bank["claims"] if _subtopic(c) == sub]
+    done = check.claims_reduce(
+        {**bank, "claims": mine}, {"type": "read", "reading": reading}, points=points
+    )
+    if cid not in done["changed"]:
+        return bank, False, done["log"][0]["text"]
+    after = {c["id"]: c for c in done["claims"]}
+    claims = [after[c["id"]] if _subtopic(c) == sub else c for c in bank["claims"]]
+    return {**bank, "claims": claims}, True, done["log"][0]["text"]
+
+
+def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
+    """File an audit's readings through the reducer. `readings`: the lines of a readings file
+    (text), or None to apply only what `readings/` already holds. Returns the report (the
+    module's text). ValueError, and nothing written, when the bank does not check clean before
+    the change but for the standings this command settles."""
+    points = check.load_points() if points is None else points
+    folders = _bank_folders(root)
+    before, _ = check.check(folders, points=points, root=root, standings=False)
+    if before:
+        raise ValueError("the bank does not check clean (%d problems); nothing filed" % len(before))
+    bank, order, held = B.read_bank(root, points)
+    start = {(_subtopic(c), c["id"]): c["standing"] for c in bank["claims"]}
+    touched, applied = set(), []
+    # 1. the readings in readings/ that a standing does not show: the claim as its file holds
+    # it, read again through the reducer by the readings that bind it, oldest first
+    for c in list(bank["claims"]):
+        sub = _subtopic(c)
+        claim = B.bank_claim(c)
+        due = check.claim_standing_due(claim, held.get(sub, ()))
+        if not due:
+            continue
+        alone = check.new_bank([check.claim_record(claim)])
+        for r in check.claim_counted_readings(claim, held[sub]):
+            alone = check.claims_reduce(alone, {"type": "read", "reading": r}, points=points)
+        standing = alone["claims"][0]["standing"]
+        if standing != due:  # the check and the reducer must name one standing
+            raise ValueError(
+                "claim %s: the reducer gives %s, the check %s" % (c["id"], standing, due)
+            )
+        bank = {
+            **bank,
+            "claims": [{**x, "standing": standing} if x is c else x for x in bank["claims"]],
+        }
+        applied.append(c["id"])
+        touched.add(sub)
+    # 2. the new readings, each counted by the reducer on its claim
+    new, refused, dropped = [], [], 0
+    for n, line in enumerate((readings or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            reading = json.loads(line)
+        except ValueError:
+            refused.append({"line": n, "why": "not JSON"})
+            continue
+        why = check.claim_reading_problems(reading, points=points)
+        record = None
+        if not why:
+            sub, cid = check.claim_subtopic(reading["point"]), reading["claim"]
+            record = B.find(bank, cid, reading["point"])
+            if record is None:
+                why = ["claim %s is not in the bank file of %s" % (cid, sub)]
+            else:
+                why = check.claim_reading_problems(reading, claim=record)
+        if why:
+            where = reading if isinstance(reading, dict) else {}
+            refused.append(
+                {"line": n, "claim": where.get("claim"), "point": where.get("point"), "why": why}
+            )
+            continue
+        if any(x["who"] == reading["round"] for x in record["readings"]):
+            dropped += 1  # a round's second reading of a claim
+            continue
+        bank, counted, text = _read_one(bank, sub, cid, reading, points)
+        if not counted:
+            refused.append({"line": n, "claim": cid, "point": reading["point"], "why": [text]})
+            continue
+        new.append(json.loads(check.claim_reading_line(reading)))
+        if B.find(bank, cid, reading["point"])["standing"] != record["standing"]:
+            touched.add(sub)
+    changed = {"corroborated": [], "contested": []}
+    for c in bank["claims"]:
+        if c["standing"] != start[(_subtopic(c), c["id"])]:
+            changed.setdefault(c["standing"], []).append(c["id"])
+    written, problems = [], []
+    if (touched or new) and not dry_run:
+        written = B.write_bank(bank, order, touched, new, root)
+        problems, _ = check.check(folders or _bank_folders(root), points=points, root=root)
+    return {
+        "filed": len(new),
+        "dropped": dropped,
+        "refused": refused,
+        "applied": len(applied),
+        **{k: sorted(v) for k, v in changed.items()},
+        "written": written,
+        "problems": problems,
+    }
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="The weekly audit: sample and lapse.")
+    parser = argparse.ArgumentParser(description="The weekly audit: sample, file and lapse.")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("sample", help="a stratified random sample of claims to read again")
@@ -305,6 +437,9 @@ def main(argv=None):
     s.add_argument("--exclude-weeks", type=int, default=8)
     s.add_argument("--date", help="the window ends on this day (default: today)")
     s.add_argument("--out", required=True)
+    f = sub.add_parser("file", help="file the readings that came back, through the reducer")
+    f.add_argument("--readings", help="a file of readings, one a line (default: none new)")
+    f.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("lapse", help="lapse the claims of superseded guideline editions")
     p.add_argument("--successors", help="default: successors.json at the bank's root")
     p.add_argument("--checks", help="clinical-cme's templates/guideline_checks.json")
@@ -330,6 +465,20 @@ def main(argv=None):
                 fh.write("\n")
             print(json.dumps(printed))
             return 0
+        if args.command == "file":
+            text = None
+            if args.readings:
+                try:
+                    with open(args.readings, encoding="utf-8") as fh:
+                        text = fh.read()
+                except (OSError, UnicodeDecodeError) as e:
+                    raise ValueError(
+                        "cannot read %s: %s" % (args.readings, type(e).__name__)
+                    ) from None
+            out = file_readings(args.root, text, args.dry_run)
+            out["dry_run"] = args.dry_run
+            print(json.dumps(out, indent=1))
+            return 1 if out["problems"] else 0
         found, counts, one_set_only = gather_successors(args.root, args.successors, args.checks)
         out = lapse(args.root, found, args.date, args.dry_run)
     except ValueError as e:

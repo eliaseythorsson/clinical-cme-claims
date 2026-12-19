@@ -166,6 +166,7 @@ The weekly task checks a sample of the bank against its sources and lapses what 
 replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
+    python3 tools/audit.py file [--readings FILE] [--dry-run]
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
@@ -173,7 +174,24 @@ the same for the same bank, seed and date. It leaves out claims that are `withdr
 and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `pool`,
 `excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
 `point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
-are written as ordinary readings, and the usual rules raise or contest standings.
+are written as ordinary readings, one a line, into a file of their own.
+
+`file --readings FILE` files them (clinical-cme#687): each reading is counted on its claim by the
+format's own transition (`claims_reduce` `read`), as the nightly merge counts a submission's, so
+one that agrees makes a `checked` claim `corroborated` and one that disagrees makes it `contested`
+at once; the reading is appended to its readings file and the claims file is written when a
+standing changed. A round's second reading of a claim is dropped; a reading of no bank claim, of
+a `withdrawn` or `lapsed` one, or from the round that wrote the claim is refused and reported, and
+not written. No session copies a reading into `readings/` or edits a standing by hand. An audit's
+reading counts as any round's reading does (the audit's round is a hash of the run's name).
+Without `--readings` the command applies the readings already in `readings/` that a standing does
+not show, and nothing else.
+
+`check.py` holds every claim's standing against its readings: a `checked` or `corroborated` claim
+has no reading that disagrees, and a `checked` claim none that agrees. The readings that count
+are those of other rounds than the one that wrote the claim, a round's first, and, for a claim a
+physician edited, those dated after its latest edit (the edit made it `checked` again). So a
+pull request that adds a reading without its standing fails the check.
 
 `lapse` never guesses, and reads its two sources itself (clinical-cme#517):
 
