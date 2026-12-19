@@ -49,10 +49,10 @@ finds a claim by its id: the check refuses an id held by two files (clinical-cme
 `--dry-run` the claims that would lapse are printed and nothing is written. `--date` is the day
 of the run: validated and printed in the report, stored in no claim (the format has no lapse
 date; a claim's `checked` stays the day it was checked, and the commit dates the lapse). A bank
-that does not check clean before the change is refused and nothing is written. The report also gives `successors` (how many tags
-each source gave: `confirmed`, `checks`). Exit 0 when the bank checks clean after the change,
-1 when it does not, 2 for a successors or checks file that cannot be read or a bank that is not
-clean."""
+that does not check clean before the change is refused and nothing is written. The report also
+gives `successors` (how many tags each source gave: `confirmed`, `checks`). Exit 0 when the bank
+checks clean after the change, 1 when it does not, 2 for a successors or checks file that cannot be
+read or a bank that is not clean."""
 
 import argparse
 import datetime
