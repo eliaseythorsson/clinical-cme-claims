@@ -37,6 +37,20 @@ comment → `comment` (`note`, `at`): the pages' contract, as the engine applies
 signing page, which the job never reads); the note of a sign, withdraw or dispute is not merged;
 nothing else of a signature document is read. Then check.py's check runs over the whole bank.
 
+A submission is a submitter's, so nothing in one may stop the run (clinical-cme#688): a document
+of any JSON type is refused by its shape before anything reads into it, and a submission the
+merge raises on is refused whole ("could not be read", with the error's type), leaves nothing
+of itself in the bank, and the run goes on. It is handled like any refused submission (its path
+in `submissions`, so in `merged_ids`): it is not read again. A lone surrogate in a path or a
+refusal is written as its JSON escape, so the summary, the refusals and the state can always be
+written.
+
+The bank is read before anything else, and a bank with a line the check refuses is not merged
+into (bank.read_bank, clinical-cme#690): the touched files would be rewritten from the lines
+that pass. Then nothing is written to the bank and nothing handled: the refusals file is an
+empty list, no next state is written, the summary holds only `problems` (the refused lines),
+`written` (empty) and `error`, and the exit is 1.
+
 A submitter's day is the day the page's database last wrote the submission (its `updatedAt` in
 the dump, never the submission's own `created`), else the run's day.
 
@@ -68,6 +82,7 @@ from bank import check  # noqa: E402
 OWNER = "owner"
 SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine", "checksum")
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
+COUNTS = ("claims", "readings", "passed_over", "titled", "dropped_readings", "unchecked")
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
 MERGED_IDS_MAX = 2000  # the paths `state/merged` keeps as handled; the oldest go first
@@ -94,9 +109,23 @@ def _shape(data):
     rnd = data.get("round")
     if rnd is not None and not (isinstance(rnd, str) and check.CLAIM_ROUND_RE.match(rnd)):
         return "round: an anonymous hash, 16 to 64 hex digits, or null"
-    if not (isinstance(data.get("created"), str) and check.CLAIM_AT_RE.match(data["created"])):
+    if not check.claim_at_ok(data.get("created")):
         return "created: an ISO time"
     return None
+
+
+def _field(doc, name):
+    """A sort key from `name` of a dump entry's `data`, which may be of any JSON type."""
+    data = doc.get("data")
+    return str(data.get(name, "")) if isinstance(data, dict) else ""
+
+
+def dumps(value):
+    """`value` as the JSON the run writes. A lone surrogate (a submitter can put one in a path,
+    an id or any text, as `"\\ud800"`) cannot be encoded: it is written as its JSON escape, so
+    the text read back is the same and no output of the run fails on it."""
+    text = json.dumps(value, ensure_ascii=False, indent=1)
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _submitter(path):
@@ -131,35 +160,39 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         refusals.append({"submission": where, "reason": reason[:300], "at": at})
 
     subs = [s for s in dump.get("submissions") or [] if isinstance(s, dict)]
-    subs.sort(key=lambda s: str((s.get("data") or {}).get("created", "")))
+    subs.sort(key=lambda s: _field(s, "created"))
     day_counts = {}
-    for sub in subs:
-        path, data = str(sub.get("path")), sub.get("data")
-        out["submissions"].append(path)
+
+    def one(bank, sub, path):
+        """(the bank after one submission, what it adds to the run: `got`). It changes nothing
+        of the run itself, so a submission it raises on leaves nothing behind."""
+        got = dict.fromkeys(COUNTS, 0)
+        got.update(why=[], retry=False, day=None, filed=[], touched=set())
+        data = sub.get("data")
         who = _submitter(path)
         why = "not a submission's path" if who is None else _shape(data)
         if why:
-            refuse(path, "refused whole: " + why)
-            continue
+            got["why"].append("refused whole: " + why)
+            return bank, got
         why, unchecked = B.checksum_problem(data)  # as it was sent, before anything is changed
         if why:
-            refuse(path, "refused whole: " + why)
-            if path not in out["retry"]:  # read again next run, not handled (clinical-cme#577)
-                out["retry"].append(path)
-            continue
+            got["why"].append("refused whole: " + why)
+            got["retry"] = True  # read again next run, not handled (clinical-cme#577)
+            return bank, got
         claims, readings = data.get("claims") or [], data.get("readings") or []
-        size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        # a lone surrogate has no UTF-8: counted as the three bytes it would take
+        size = len(json.dumps(data, ensure_ascii=False).encode("utf-8", "surrogatepass"))
         stamp = sub.get("updatedAt")  # the database's time, not the submitter's word
-        stamp = stamp if isinstance(stamp, str) and check.CLAIM_AT_RE.match(stamp) else at
+        stamp = stamp if check.claim_at_ok(stamp) else at
         day = (who, stamp[:10])
         refused = check.bank_submission_problems(
             size, len(claims) + len(readings), today=day_counts.get(day, 0)
         )
         if refused:
-            refuse(path, "refused whole: " + "; ".join(refused))
-            continue
-        day_counts[day] = day_counts.get(day, 0) + len(claims) + len(readings)
-        out["unchecked"] += 1 if unchecked else 0
+            got["why"].append("refused whole: " + "; ".join(refused))
+            return bank, got
+        got["day"] = (day, len(claims) + len(readings))
+        got["unchecked"] = 1 if unchecked else 0
         reasons, rnd = [], data.get("round")
         for claim in claims:
             if isinstance(claim, dict) and rnd:
@@ -174,16 +207,16 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             title = B.bank_title(titles, claim)
             if title:  # the bank's title for a document it holds (clinical-cme#447)
                 claim = dict(claim, source=dict(claim["source"], title=title))
-                out["titled"] += 1
+                got["titled"] += 1
             if B.find(bank, cid) is not None:
-                out["passed_over"] += 1
+                got["passed_over"] += 1
                 continue
             bank = check.claims_reduce(
                 bank, {"type": "submit", "who": rnd, "claim": claim}, points=points
             )
             if bank["changed"]:
-                out["claims"] += 1
-                touched.add(check.claim_subtopic(claim["point"]))
+                got["claims"] += 1
+                got["touched"].add(check.claim_subtopic(claim["point"]))
             else:
                 reasons.append("claim %s: %s" % (cid, bank["log"][0]["text"]))
         for reading in readings:
@@ -205,24 +238,45 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
                 reasons.append("reading of %s: %s" % (cid, "; ".join(found)))
                 continue
             if any(x["who"] == reading["round"] for x in record["readings"]) or any(
-                r["round"] == reading["round"] and r["claim"] == cid for r in new_readings
+                r["round"] == reading["round"] and r["claim"] == cid
+                for r in new_readings + got["filed"]
             ):
-                out["dropped_readings"] += 1  # a round's second reading of a claim
+                got["dropped_readings"] += 1  # a round's second reading of a claim
                 continue
             bank = check.claims_reduce(bank, {"type": "read", "reading": reading}, points=points)
             if not bank["changed"]:
                 reasons.append("reading of %s: %s" % (cid, bank["log"][0]["text"]))
                 continue
-            out["readings"] += 1
-            new_readings.append(json.loads(check.claim_reading_line(reading)))
-            touched.add(check.claim_subtopic(reading["point"]))
-        for reason in reasons[:REASONS_MAX]:
-            refuse(path, reason)
+            got["readings"] += 1
+            got["filed"].append(json.loads(check.claim_reading_line(reading)))
+            got["touched"].add(check.claim_subtopic(reading["point"]))
+        got["why"] = reasons[:REASONS_MAX]
         if len(reasons) > REASONS_MAX:
-            refuse(path, "and %d more refused" % (len(reasons) - REASONS_MAX))
+            got["why"].append("and %d more refused" % (len(reasons) - REASONS_MAX))
+        return bank, got
+
+    for sub in subs:
+        path = str(sub.get("path"))
+        out["submissions"].append(path)
+        try:
+            bank, got = one(bank, sub, path)
+        except Exception as e:  # whatever a submitter's document raises
+            refuse(path, "refused whole: could not be read (%s)" % type(e).__name__)
+            continue
+        for reason in got["why"]:
+            refuse(path, reason)
+        if got["retry"] and path not in out["retry"]:
+            out["retry"].append(path)
+        if got["day"]:
+            day, n = got["day"]
+            day_counts[day] = day_counts.get(day, 0) + n
+        for name in COUNTS:
+            out[name] += got[name]
+        new_readings.extend(got["filed"])
+        touched.update(got["touched"])
 
     sigs = [s for s in dump.get("signatures") or [] if isinstance(s, dict)]
-    sigs.sort(key=lambda s: str((s.get("data") or {}).get("at", "")))
+    sigs.sort(key=lambda s: _field(s, "at"))
     for sig in sigs:
         where = "signatures/%s" % sig.get("id")
         out["signatures"].append(where)
@@ -269,7 +323,7 @@ def state_problem(state):
     if extra:
         return "the state holds fields not of state/merged: %s" % ", ".join(extra)
     last = state.get("last")
-    if last is not None and not (isinstance(last, str) and check.CLAIM_AT_RE.match(last)):
+    if last is not None and not check.claim_at_ok(last):
         return "the state's last: an ISO time or null"
     ids = state["merged_ids"]
     if not (isinstance(ids, list) and all(isinstance(p, str) for p in ids)):
@@ -331,7 +385,7 @@ def _signature(bank, data, points, resolver, cache):
     )
     if action not in ACTIONS:
         return bank, "signature: action one of %s" % ", ".join(ACTIONS), None
-    if not (isinstance(at, str) and check.CLAIM_AT_RE.match(at)):
+    if not check.claim_at_ok(at):
         return bank, "signature: at, an ISO time", None
     if not (isinstance(point, str) and check.CLAIM_POINT_RE.match(point)):
         return bank, "signature: point, the claim's point", None
@@ -398,7 +452,7 @@ def main(argv=None):
         parser.error("cannot read %s: %s" % (args.dump, e))
     if not isinstance(dump, dict):
         parser.error("the dump is a JSON object with submissions and signatures")
-    if args.at is not None and not check.CLAIM_AT_RE.match(args.at):
+    if args.at is not None and not check.claim_at_ok(args.at):
         parser.error("--at: an ISO time, as RUN_AT")
     if args.state_out and not args.state:
         parser.error("--state-out needs --state")
@@ -414,7 +468,14 @@ def main(argv=None):
             parser.error(why)
     resolver = (lambda host: ["93.184.216.34"]) if args.no_resolve else B.resolve
     at = args.at or now()
-    out, refusals = merge(dump, root=args.root, resolver=resolver, at=at)
+    try:
+        out, refusals = merge(dump, root=args.root, resolver=resolver, at=at)
+    except B.BankUnclean as e:  # nothing was written, nothing handled: no next state
+        if args.refusals:  # the job adds its own refusal to this file (nightly_prompt.md)
+            with open(args.refusals, "w", encoding="utf-8") as fh:
+                fh.write(dumps([]))
+        print(dumps({"problems": e.problems, "written": [], "error": str(e)}))
+        return 1
     if args.state:
         out["next_state"], ended, out["retry_unread"] = next_state(state, out, at)
         for path in ended:
@@ -429,11 +490,11 @@ def main(argv=None):
         out["retry_ended"], out["refused"] = ended, len(refusals)
         if args.state_out:
             with open(args.state_out, "w", encoding="utf-8") as fh:
-                json.dump(out["next_state"], fh, ensure_ascii=False, indent=1)
+                fh.write(dumps(out["next_state"]))
     if args.refusals:
         with open(args.refusals, "w", encoding="utf-8") as fh:
-            json.dump(refusals, fh, ensure_ascii=False, indent=1)
-    print(json.dumps(out, ensure_ascii=False, indent=1))
+            fh.write(dumps(refusals))
+    print(dumps(out))
     return 1 if out["problems"] else 0
 
 

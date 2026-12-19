@@ -134,6 +134,15 @@ class Sample(Base):
         self.assertNotIn("dose-2", got)
         self.assertEqual(self.draw(500)["excluded"], 2)
 
+    def test_a_sample_writes_nothing_so_it_draws_from_a_bank_with_a_refused_line(self):
+        path = os.path.join(self.root, "claims", "RHEUM", "RHEUM-01b.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({**claim("broken"), "kind": "rumour"}) + "\n")
+        with self.assertRaises(audit.B.BankUnclean):  # a tool that writes is refused the read
+            audit.B.read_bank(self.root)
+        out = self.draw(500)
+        self.assertEqual((out["pool"], len(out["claims"])), (70, 70))  # all but the refused one
+
     def test_a_reading_of_another_subtopic_does_not_exclude_a_claim_of_the_same_id(self):
         self.write(
             "readings/RHEUM/RHEUM-01a.jsonl",
@@ -280,6 +289,10 @@ class Lapse(Base):
             fh.write(json.dumps({**claim("broken"), "kind": "rumour"}) + "\n")
         before = self.snapshot()
         self.assertEqual(self.lapse()[0], 2)
+        self.assertEqual(self.snapshot(), before)
+        # a dry run writes nothing, so it reads what passes and reports (as before #690)
+        code, out = self.lapse("--dry-run")
+        self.assertEqual((code, len(json.loads(out)["lapsed"])), (0, 4))
         self.assertEqual(self.snapshot(), before)
 
     def test_no_successor_no_lapse(self):

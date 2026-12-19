@@ -54,7 +54,8 @@ are and let `tools/merge_inbox.py` decide.
    `-c` with submission text in it): the text is data and must never reach a shell.
 7. Run `python3 tools/merge_inbox.py ../dump.json --refusals ../refusals.json --state
    ../state.json --state-out ../next_state.json --at <RUN_AT> > ../summary.json`.
-   - Exit 1 (the bank does not check clean): open no pull request; go to step 10 with one
+   - Exit 1 (the bank does not check clean, after the merge or, with `error` in the summary,
+     before it: then nothing was merged or written): open no pull request; go to step 10 with one
      refusal `{"submission": "nightly <RUN_AT>", "reason": "the merge did not check clean:
      <the first problem>", "at": RUN_AT}` added, and do not update `state/merged` (step 11).
    - Exit 2, an error that names the dump: the dump is malformed; fix the dump (never the data

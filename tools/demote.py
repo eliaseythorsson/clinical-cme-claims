@@ -10,7 +10,10 @@ before a claim's `signed` date counts as before the signature), and runs `claims
 `demote`: a signed claim that at least three later rounds read differently since its latest
 signature, more of them than agree, becomes contested (keeping `signed`: demoted, back on the
 signing page). Writes the claims files it changed, runs check.py's check over the bank and prints
-a summary. Exit 0 when the bank checks clean (nothing demoted included), 1 when it does not."""
+a summary. Exit 0 when the bank checks clean (nothing demoted included), 1 when it does not: after
+the change, or before it, when a line of the bank is refused as it is read (bank.read_bank,
+clinical-cme#690): then nothing is demoted and nothing written, since a file rewritten from the
+lines that pass would lose the refused one."""
 
 import argparse
 import json
@@ -43,7 +46,10 @@ def main(argv=None):
     parser.add_argument("--date", help=argparse.SUPPRESS)
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    out = demote(root=args.root)
+    try:
+        out = demote(root=args.root)
+    except B.BankUnclean as e:  # nothing was written
+        out = {"demoted": [], "written": [], "problems": e.problems, "log": str(e)}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 1 if out["problems"] else 0
 

@@ -69,10 +69,11 @@ finds a claim by its id: the check refuses an id held by two files (clinical-cme
 `--dry-run` the claims that would lapse are printed and nothing is written. `--date` is the day
 of the run: validated and printed in the report, stored in no claim (the format has no lapse
 date; a claim's `checked` stays the day it was checked, and the commit dates the lapse). A bank
-that does not check clean before the change is refused and nothing is written. The report also
-gives `successors` (how many tags each source gave: `confirmed`, `checks`). Exit 0 when the bank
-checks clean after the change, 1 when it does not, 2 for a successors or checks file that cannot be
-read or a bank that is not clean."""
+with a line the check refuses, or an id in two files, is refused and nothing is written (the
+shared read's guard: bank.read_bank, clinical-cme#690). The report also gives `successors` (how
+many tags each source gave: `confirmed`, `checks`). Exit 0 when the bank checks clean after the
+change, 1 when it does not, 2 for a successors or checks file that cannot be read or a bank the
+read refuses."""
 
 import argparse
 import datetime
@@ -122,7 +123,7 @@ def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None
     parse_date(seed)
     today = parse_date(date) if date else datetime.date.today()
     since = (today - datetime.timedelta(weeks=exclude_weeks)).isoformat()
-    bank, _, readings = B.read_bank(root, points)
+    bank, _, readings = B.read_bank(root, points, partial=True)  # a sample writes no bank file
     recent = {
         (check.claim_subtopic(str(r.get("point"))), r.get("claim"))
         for rs in readings.values()
@@ -264,19 +265,15 @@ def gather_successors(root=B.ROOT, successors=None, checks=None):
 
 def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
     """Lapse the claims of the superseded tags. Returns {"lapsed": [ids], "by_tag": {tag: n},
-    "written": [paths], "problems": [...]}. ValueError, and nothing written, when the bank does
-    not check clean before the change (a claim the check leaves out would be lost on rewrite)."""
+    "written": [paths], "problems": [...]}. ValueError (bank.BankUnclean), and nothing written,
+    when a line of the bank is refused as it is read (a claim the check leaves out would be lost
+    on rewrite): the guard is the shared read's (bank.read_bank, clinical-cme#690). A dry run
+    writes nothing, so it reads what passes."""
     parse_date(date)
     points = check.load_points() if points is None else points
     folders = [os.path.join(root, f) for f in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER)]
     folders = [f for f in folders if os.path.isdir(f)]
-    if not dry_run:
-        before, _ = check.check(folders, points=points, root=root)
-        if before:
-            raise ValueError(
-                "the bank does not check clean (%d problems); nothing lapsed" % len(before)
-            )
-    bank, order, _ = B.read_bank(root, points)
+    bank, order, _ = B.read_bank(root, points, partial=dry_run)
     by_tag, hit = {}, set()
     for _, (tag, new) in sorted(successors.items()):
         # only the kinds that lapse with a new edition go to the format's own transition, which

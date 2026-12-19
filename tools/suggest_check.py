@@ -186,7 +186,7 @@ def main(argv=None):
             {k: v for k, v in given.items() if k in check.CLAIM_FIELDS + check.CLAIM_OPTIONAL}
         )
     elif isinstance(s, dict) and isinstance(s.get("claim"), str):
-        bank = B.read_bank(args.root)[0]
+        bank = B.read_bank(args.root, partial=True)[0]  # it writes nothing to the bank
         record = B.find(
             bank, s["claim"], s.get("point") if isinstance(s.get("point"), str) else None
         )
