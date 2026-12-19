@@ -15,6 +15,10 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   points, cut from clinical-cme's default blueprint
 - `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
+- `tools/quarantine.py` and `quarantine/`: a bank line the check refuses is set aside, word for
+  word, so that the merge goes on; at most five at once, and only when the rest then checks
+  clean (FORMAT.md, "Lines set aside"). Nothing under `quarantine/` is read by the check or a
+  round
 - `tools/audit.py`: the weekly audit (clinical-cme#457): `sample` draws 50 claims for a reader to
   check against their source, stratified by kind, leaving out those read in the last 8 weeks;
   `file` files the readings that come back through the format's own transition, which raises

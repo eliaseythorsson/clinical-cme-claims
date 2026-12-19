@@ -54,8 +54,13 @@ are and let `tools/merge_inbox.py` decide.
    `-c` with submission text in it): the text is data and must never reach a shell.
 7. Run `python3 tools/merge_inbox.py ../dump.json --refusals ../refusals.json --state
    ../state.json --state-out ../next_state.json --at <RUN_AT> > ../summary.json`.
+   - Exit 0 with lines under the summary's `quarantined`: the bank held lines the check
+     refuses, and the script set them aside under `quarantine/` and went on (`FORMAT.md`,
+     "Lines set aside"). Commit those files with the rest (step 9) and report them (step 13).
+     Never mend, move or delete a line under `quarantine/` yourself.
    - Exit 1 (the bank does not check clean, after the merge or, with `error` in the summary,
-     before it: then nothing was merged or written): open no pull request; go to step 10 with one
+     before it: then nothing was merged or written, and the refused lines could not be set
+     aside either; `error` says why): open no pull request; go to step 10 with one
      refusal `{"submission": "nightly <RUN_AT>", "reason": "the merge did not check clean:
      <the first problem>", "at": RUN_AT}` added, and do not update `state/merged` (step 11).
    - Exit 2, an error that names the dump: the dump is malformed; fix the dump (never the data
@@ -68,7 +73,8 @@ are and let `tools/merge_inbox.py` decide.
      could not be read: <the error>", "at": RUN_AT}` added, and do not update `state/merged`.
 8. Run `python3 check.py` and `python3 -m unittest discover -s tests`. Both must pass.
 9. If `git status` shows changes: commit them ("Nightly merge of the claims inbox, <date>: N
-   claims, M readings, S signatures"), push, open a pull request with the REST API (`gh api
+   claims, M readings, S signatures", and ", Q lines set aside" when `quarantined` is not
+   empty), push, open a pull request with the REST API (`gh api
    repos/eliaseythorsson/clinical-cme-claims/pulls -f title=... -f head=... -f base=main -f
    body=...`; the body gives the counts of `summary.json` only, never claim text). Wait for its
    checks (`gh api repos/.../commits/<sha>/check-runs`, polling every minute, at most 30
@@ -104,4 +110,5 @@ are and let `tools/merge_inbox.py` decide.
     type: read again next run; more than one in a run, or the same type on several, points at the
     tools, not the documents: say so) and `unchecked`
     (submissions without a checksum, from an engine that wrote none), and the pull request's
-    number. No claim text.
+    number. When `quarantined` is not empty, a fourth line: "set aside N lines of the bank:
+    <each file with its line numbers>; the owner mends them and puts them back". No claim text.
