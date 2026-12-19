@@ -1345,6 +1345,70 @@ def cut_points(blueprint_path, commit, out=POINTS_FILE):
     return points
 
 
+# ---------------------------------------------------------------- a standing and its readings
+#
+# The bank's own check (clinical-cme#687), not the engine's: a claim's standing agrees with the
+# readings its sub-topic's readings file holds of it. By the rules above a reading that disagrees
+# makes a checked or corroborated claim contested at once, and one that agrees makes a checked
+# claim corroborated; so a readings file whose lines never went through `claims_reduce` (an
+# audit's, put there by hand) shows as a checked claim with a reading. The readings that count
+# are those `bank_from_files` counts (not from the round that wrote the claim, a round's first)
+# and, for a claim a physician edited, only those dated after its latest edit: an edit makes the
+# claim checked again and its earlier readings no longer bind it (a reading dated on the day of
+# the edit may have come before it, so it does not count here either). A signed, contested,
+# withdrawn or lapsed claim is not judged: a reading changes none of those standings.
+# `tools/audit.py file` applies what this check finds.
+
+CLAIM_STANDINGS_READ = ("checked", "corroborated")  # the standings a reading changes
+
+
+def claim_counted_readings(claim, readings):
+    """The readings among `readings` (a sub-topic's) that bind `claim`'s standing, in date order:
+    of this claim, not from the round that wrote it, a round's first, and dated after the
+    claim's latest edit when it has one."""
+    edits = [str(h.get("at"))[:10] for h in claim.get("history") or [] if isinstance(h, dict)]
+    since = max(edits) if edits else ""
+    out, seen = [], set()
+    for r in sorted(readings, key=lambda x: str(x.get("date"))):
+        who = r.get("round")
+        if r.get("claim") != claim.get("id") or who in seen:
+            continue
+        if claim.get("round") is not None and who == claim.get("round"):
+            continue
+        seen.add(who)
+        if str(r.get("date")) > since:
+            out.append(r)
+    return out
+
+
+def claim_standing_due(claim, readings):
+    """The standing `claim`'s readings make of it when its own does not agree with them, else
+    None: `contested` for a checked or corroborated claim with a reading that disagrees,
+    `corroborated` for a checked claim with one that agrees."""
+    if claim.get("standing") not in CLAIM_STANDINGS_READ:
+        return None
+    verdicts = {r.get("verdict") for r in claim_counted_readings(claim, readings)}
+    if "disagree" in verdicts:
+        return "contested"
+    if "agree" in verdicts and claim["standing"] == "checked":
+        return "corroborated"
+    return None
+
+
+def standing_problems(claims, readings):
+    """One line a claim of `claims` (a sub-topic's, in file order) whose standing does not agree
+    with its readings: ids and standings only."""
+    out = []
+    for c in claims:
+        due = claim_standing_due(c, readings)
+        if due:
+            out.append(
+                "claim %s is %s and its readings make it %s (apply them: tools/audit.py file)"
+                % (c.get("id"), c.get("standing"), due)
+            )
+    return out
+
+
 # ---------------------------------------------------------------- points left empty
 #
 # The passage pass (clinical-cme's passage_claims.py, issue #549) records here each decision point
@@ -1516,10 +1580,24 @@ def read_text(path, problems):
         return None
 
 
-def check(paths, submission=False, points=None, root=HERE, readings=(), today=0):
+def bank_readings(root, subtopic, points=None):
+    """The readings of the readings file of a sub-topic under `root` (those that pass), or []
+    when the bank has no file for it."""
+    path = os.path.join(root, *bank_readings_path(subtopic).split("/"))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return read_readings_file(fh.read(), points=points, point=subtopic)[0]
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def check(paths, submission=False, points=None, root=HERE, readings=(), today=0, standings=True):
     """(problems, claims and readings counted) for bank files or, with `submission`, one
     submitter's submission: claim files `paths` and reading files `readings`; `today`: how many
-    claims and readings the submitter submitted earlier today."""
+    claims and readings the submitter submitted earlier today. `standings`: whether a bank
+    file's claims are also held against their readings (`standing_problems`), once a sub-topic,
+    whichever of its two files is checked; `tools/audit.py file` turns it off to see whether
+    the bank is clean but for that."""
     points = load_points() if points is None else points
     problems, count, cache = [], 0, {}
     if submission:
@@ -1558,6 +1636,7 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0)
                 problems.extend("%s:%d: %s" % (path, n, w) for w in why)
                 count += not why
         return problems, count
+    judged = set()  # the sub-topics whose standings were held against their readings
     for path in bank_files(paths):
         folder, point, why = bank_file_point(path, root)
         if why:
@@ -1569,8 +1648,10 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0)
         text = read_text(path, problems)
         if text is None:
             continue
+        mine = theirs = None  # the sub-topic's claims and readings, for the standings
         if folder == BANK_FOLDER:
             found_items, found = read_bank_file(text, points=points, point=point)
+            mine, theirs = found_items, bank_readings(root, point, points)
         elif folder == EMPTY_FOLDER:
             found_items, found = read_empty_file(text, points=points, point=point)
         else:
@@ -1579,8 +1660,13 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0)
                 problems.append("%s: no claims file %s for its readings" % (path, bank_path(point)))
                 continue
             found_items, found = read_readings_file(text, points=points, point=point, claims=claims)
+            mine, theirs = list(claims.values()), found_items
         count += len(found_items)
         problems.extend("%s:%s" % (path, p[len("line ") :]) for p in found)
+        if standings and mine is not None and point not in judged:
+            judged.add(point)
+            where = os.path.join(root, *bank_path(point).split("/"))
+            problems.extend("%s: %s" % (where, p) for p in standing_problems(mine, theirs))
     return problems, count
 
 

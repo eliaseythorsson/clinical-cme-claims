@@ -479,5 +479,223 @@ class Lapse(Base):
         self.assertEqual(json.loads(self.lapse()[1])["lapsed"], [])
 
 
+R1, R2, WRITER = "1" * 16, "2" * 16, "f" * 16
+
+
+def reading(cid, rnd=R1, verdict="agree", point="RHEUM-01b", date="2026-12-15"):
+    out = {"claim": cid, "point": point, "round": rnd, "date": date, "verdict": verdict}
+    if verdict == "disagree":
+        out["says"] = "The page tunes widgets twice a week."
+    return out
+
+
+class File(Base):
+    """`file`: an audit's readings go through the reducer (clinical-cme#687)."""
+
+    def setUp(self):
+        super().setUp()
+        rows = [claim("c%d" % n) for n in range(1, 5)]
+        rows += [
+            claim("cor", standing="corroborated"),
+            claim("signed", standing="signed"),
+            claim("gone", standing="withdrawn"),
+            dict(claim("own"), round=WRITER),
+        ]
+        rows[5]["signed"] = "2026-12-14"
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        self.write("claims/RENAL/RENAL-02c.jsonl", [claim("c1", point="RENAL-02c")])
+        self.incoming = os.path.join(self.root, "audit_readings.jsonl")
+
+    def file(self, rows=None, *extra):
+        argv = ["file"]
+        if rows is not None:
+            with open(self.incoming, "w", encoding="utf-8") as fh:
+                fh.write("".join(r if isinstance(r, str) else json.dumps(r) + "\n" for r in rows))
+            argv += ["--readings", self.incoming]
+        code, text = self.run_main(*argv, *extra)
+        return code, (json.loads(text) if text else None)
+
+    def filed(self, sub="RHEUM/RHEUM-01b"):
+        path = os.path.join(self.root, "readings", *sub.split("/")) + ".jsonl"
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh]
+
+    def clean(self):
+        folders = [os.path.join(self.root, f) for f in ("claims", "readings")]
+        return check.check(folders, points=check.load_points(), root=self.root)[0]
+
+    def test_readings_raise_and_contest_standings_and_are_appended(self):
+        rows = [
+            reading("c1"),
+            reading("c2", verdict="disagree"),
+            reading("cor"),
+            reading("cor", R2, "disagree"),
+            reading("signed", verdict="disagree"),
+        ]
+        code, out = self.file(rows)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["filed"], out["dropped"], out["refused"]), (5, 0, []))
+        self.assertEqual(out["corroborated"], ["c1"])
+        self.assertEqual(out["contested"], ["c2", "cor"])
+        got = self.standings()
+        want = {"c1": "corroborated", "c2": "contested", "cor": "contested", "signed": "signed"}
+        self.assertEqual({k: got[k] for k in want}, want)
+        self.assertEqual((got["c3"], got["c4"]), ("checked", "checked"))
+        self.assertEqual(self.filed(), rows)
+        self.assertEqual(self.clean(), [])
+        self.assertEqual(
+            sorted(out["written"]),
+            ["claims/RHEUM/RHEUM-01b.jsonl", "readings/RHEUM/RHEUM-01b.jsonl"],
+        )
+
+    def test_a_reading_that_changes_no_standing_writes_no_claims_file(self):
+        code, out = self.file([reading("signed", verdict="disagree"), reading("cor")])
+        self.assertEqual((code, out["filed"]), (0, 2))
+        self.assertEqual(out["written"], ["readings/RHEUM/RHEUM-01b.jsonl"])
+        self.assertEqual(out["corroborated"] + out["contested"], [])
+
+    def test_the_same_id_in_another_subtopic_is_another_claim(self):
+        code, out = self.file([reading("c1", point="RENAL-02c")])
+        self.assertEqual((code, out["filed"]), (0, 1))
+        self.assertEqual(self.standings()["c1"], "checked")
+        self.assertEqual(len(self.filed("RENAL/RENAL-02c")), 1)
+        self.assertEqual(self.filed(), [])
+        self.assertEqual(out["written"][0], "claims/RENAL/RENAL-02c.jsonl")
+        self.assertEqual(self.clean(), [])
+
+    def test_a_rounds_second_reading_is_dropped(self):
+        self.file([reading("c1")])
+        before = self.snapshot()
+        code, out = self.file([reading("c1", verdict="disagree"), reading("c2"), reading("c2")])
+        self.assertEqual((code, out["filed"], out["dropped"]), (0, 1, 2))
+        self.assertEqual(self.standings()["c1"], "corroborated")
+        self.assertEqual(len(self.filed()), 2)
+        self.assertNotEqual(self.snapshot(), before)
+
+    def test_what_is_not_a_countable_reading_is_refused_and_not_written(self):
+        rows = [
+            "not json\n",
+            dict(reading("c1"), round="anna"),
+            reading("c9"),
+            reading("own", WRITER),
+            reading("gone"),
+            reading("c3"),
+        ]
+        code, out = self.file(rows)
+        self.assertEqual((code, out["filed"]), (0, 1))
+        self.assertEqual([r["line"] for r in out["refused"]], [1, 2, 3, 4, 5])
+        why = [
+            " ".join(r["why"]) if isinstance(r["why"], list) else r["why"] for r in out["refused"]
+        ]
+        self.assertEqual(why[0], "not JSON")
+        self.assertIn("anonymous hash", why[1])
+        self.assertIn("c9 is not in the bank file of RHEUM-01b", why[2])
+        self.assertIn("the round that wrote claim own", why[3])
+        self.assertIn("gone is withdrawn", why[4])
+        self.assertEqual([r["claim"] for r in self.filed()], ["c3"])
+        got = self.standings()
+        self.assertEqual(
+            (got["own"], got["gone"], got["c3"]), ("checked", "withdrawn", "corroborated")
+        )
+        self.assertEqual(self.clean(), [])
+
+    def test_the_report_holds_no_text_of_a_reading(self):
+        _, text = self.run_main(
+            "file", "--readings", self._incoming([reading("c1", verdict="disagree")])
+        )
+        self.assertNotIn("twice a week", text)
+
+    def _incoming(self, rows):
+        with open(self.incoming, "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+        return self.incoming
+
+    def test_readings_already_in_the_bank_are_applied(self):
+        held = [reading("c1"), reading("c2", verdict="disagree"), reading("cor", R2, "disagree")]
+        held += [
+            reading("signed", verdict="disagree"),
+            reading("c3"),
+            reading("c3", R2, "disagree"),
+        ]
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", held)
+        self.assertEqual(len(self.clean()), 4)
+        code, out = self.file()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["filed"], out["applied"]), (0, 4))
+        self.assertEqual(out["corroborated"], ["c1"])
+        self.assertEqual(out["contested"], ["c2", "c3", "cor"])
+        self.assertEqual(out["written"], ["claims/RHEUM/RHEUM-01b.jsonl"])
+        self.assertEqual(self.filed(), held)  # the readings file is as it was
+        self.assertEqual(self.standings()["signed"], "signed")
+        self.assertEqual(self.clean(), [])
+        before = self.snapshot()
+        code, out = self.file()  # a second run finds nothing
+        self.assertEqual((code, out["applied"], out["written"]), (0, 0, []))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_held_readings_are_applied_before_the_new_ones(self):
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c1")])
+        code, out = self.file([reading("c1", R2, "disagree"), reading("c2", R2)])
+        self.assertEqual((code, out["filed"], out["applied"]), (0, 2, 1))
+        self.assertEqual(out["contested"], ["c1"])
+        self.assertEqual(out["corroborated"], ["c2"])
+        self.assertEqual(len(self.filed()), 3)
+        self.assertEqual(self.clean(), [])
+
+    def test_dry_run_writes_nothing(self):
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c1")])
+        before = self.snapshot()
+        code, out = self.file([reading("c2")], "--dry-run")
+        self.assertEqual((code, out["filed"], out["applied"], out["written"]), (0, 1, 1, []))
+        self.assertEqual(out["corroborated"], ["c1", "c2"])
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_bank_that_does_not_check_clean_is_refused_and_changes_nothing(self):
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c9")])
+        before = self.snapshot()
+        code, out = self.file([reading("c1")])
+        self.assertEqual((code, out), (2, None))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_readings_file_that_cannot_be_read_is_refused(self):
+        code, _ = self.run_main("file", "--readings", os.path.join(self.root, "none.jsonl"))
+        self.assertEqual(code, 2)
+
+    def test_exit_1_when_the_bank_does_not_check_clean_after(self):
+        real = check.check
+        calls = []
+
+        def stub(*a, **kw):
+            calls.append(kw.get("standings", True))
+            return real(*a, **kw) if len(calls) == 1 else (["a problem"], 0)
+
+        check.check = stub
+        try:
+            code, out = self.file([reading("c1")])
+        finally:
+            check.check = real
+        self.assertEqual((code, out["problems"]), (1, ["a problem"]))
+        self.assertEqual(calls, [False, True])  # clean but for the standings, then clean
+
+    def test_the_check_and_the_reducer_must_name_one_standing(self):
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c1")])
+        real = check.claim_standing_due
+        check.claim_standing_due = lambda c, rs: "contested" if rs and c["id"] == "c1" else None
+        before = self.snapshot()
+        try:
+            with self.assertRaises(ValueError):
+                audit.file_readings(self.root)
+        finally:
+            check.claim_standing_due = real
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_bank_as_committed_needs_nothing_applied(self):
+        out = audit.file_readings(ROOT, dry_run=True)
+        self.assertEqual((out["applied"], out["corroborated"], out["contested"]), (0, [], []))
+
+
 if __name__ == "__main__":
     unittest.main()
