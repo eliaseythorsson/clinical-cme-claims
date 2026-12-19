@@ -48,8 +48,13 @@ path or a refusal is written as its JSON escape, so the summary, the refusals an
 always be written.
 
 The bank is read before anything else, and a bank with a line the check refuses is not merged
-into (bank.read_bank, clinical-cme#690): the touched files would be rewritten from the lines
-that pass. Then nothing is written to the bank and nothing handled: the refusals file is an
+into as it stands (bank.read_bank, clinical-cme#690): the touched files would be rewritten from
+the lines that pass. The merge first sets the refused lines aside, word for word, under
+`quarantine/` (tools/quarantine.py: at most QUARANTINE_MAX lines at once, with the readings of
+a claim that goes, and only when the bank then checks clean), reads again and goes on; the
+summary names them under `quarantined` and their files under `written`, and the job reports
+them. When they cannot be set aside (too many at once, or a fault that is not a line's: an id
+in two files) nothing is written to the bank and nothing handled: the refusals file is an
 empty list, no next state is written, the summary holds only `problems` (the refused lines),
 `written` (empty) and `error`, and the exit is 1.
 
@@ -59,7 +64,7 @@ the dump, never the submission's own `created`), else the run's day.
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
 signatures handled, check problems, `retry`: the paths refused whole for their checksum or as
-`unreadable`: the paths the merge raised on).
+`unreadable`: the paths the merge raised on; `quarantined`: the bank's own lines set aside).
 With `--state` (a file holding the inbox page's `state/merged` data as the job read it; the
 first night is the state the owner seeds, `{"last": null, "merged_ids": []}`, never a missing
 file or document, so a state the job failed to read or save cannot shrink `merged_ids` to one
@@ -80,6 +85,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import bank as B  # noqa: E402 -- tools/bank.py, beside this file
+import quarantine as Q  # noqa: E402 -- tools/quarantine.py
 from bank import check  # noqa: E402
 
 OWNER = "owner"
@@ -142,7 +148,14 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     """Merge `dump` into the bank under `root`. Returns (summary, refusals)."""
     at = at or now()
     points = check.load_points() if points is None else points
-    bank, order, _ = B.read_bank(root, points)
+    aside = {"quarantined": [], "written": []}
+    try:
+        bank, order, _ = B.read_bank(root, points)
+    except B.BankUnclean as e:  # set the refused lines aside and read again, or stop
+        aside = Q.quarantine(root, points, at=at)
+        if aside["error"] or not aside["quarantined"]:
+            raise B.BankUnclean(e.problems, aside["error"]) from None
+        bank, order, _ = B.read_bank(root, points)
     titles = B.bank_titles(bank)  # as the bank was before this run's claims
     refusals, touched, new_readings, cache = [], set(), [], {}
     out = {
@@ -158,6 +171,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "refused": 0,
         "retry": [],
         "unreadable": [],
+        "quarantined": aside["quarantined"],
     }
 
     def refuse(where, reason):
@@ -310,6 +324,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         points=points,
         root=root,
     )
+    written = aside["written"] + [p for p in written if p not in aside["written"]]
     out.update(written=written, problems=problems, refused=len(refusals))
     return out, refusals
 

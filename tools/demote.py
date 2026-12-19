@@ -13,7 +13,8 @@ signing page). Writes the claims files it changed, runs check.py's check over th
 a summary. Exit 0 when the bank checks clean (nothing demoted included), 1 when it does not: after
 the change, or before it, when a line of the bank is refused as it is read (bank.read_bank,
 clinical-cme#690): then nothing is demoted and nothing written, since a file rewritten from the
-lines that pass would lose the refused one."""
+lines that pass would lose the refused one. The demote sets no line aside: the inbox merge does
+(tools/quarantine.py), and the next demote reads the bank without it."""
 
 import argparse
 import json

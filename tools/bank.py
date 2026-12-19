@@ -23,13 +23,15 @@ import check  # noqa: E402 -- check.py sits at the repository's root, above tool
 
 
 class BankUnclean(ValueError):
-    """The bank holds a line the check refuses. `problems`: each as "<path>:<line>: <why>"."""
+    """The bank holds a line the check refuses. `problems`: each as "<path>:<line>: <why>".
+    `note`: why the lines were not set aside either (tools/quarantine.py), when that was tried."""
 
-    def __init__(self, problems):
+    def __init__(self, problems, note=None):
         self.problems = list(problems)
         ValueError.__init__(
             self,
-            "the bank does not check clean (%d problems); nothing written" % len(self.problems),
+            "the bank does not check clean (%d problems); nothing written%s"
+            % (len(self.problems), "; " + note if note else ""),
         )
 
 
@@ -44,7 +46,9 @@ def read_bank(root=ROOT, points=None, partial=False):
     or readings line is refused, and no tool writes a file it read only in part. It raises too
     on an id held by two claims files: the tools find and patch a claim by its id alone
     (clinical-cme#689), so a change meant for one would reach the other. `partial`: read what
-    passes and leave the rest out, only for a caller that writes nothing to the bank."""
+    passes and leave the rest out, only for a caller that writes nothing to the bank. The inbox
+    merge answers the refusal by setting the refused lines aside, kept under `quarantine/`, and
+    reading again (tools/quarantine.py); the other writers stop."""
     points = check.load_points() if points is None else points
     claims, order, readings, problems, held = [], {}, {}, [], {}
     for folder in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER):

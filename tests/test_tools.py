@@ -1191,7 +1191,14 @@ class ARefusedLineIsNeverDropped(Bank):
         bank, order, _ = B.read_bank(self.root)
         self.assertEqual(order, {"RHEUM-01b": ["b1", "b2"]})
 
-    def test_the_merge_writes_nothing_into_a_bank_with_a_refused_line(self):
+    def test_the_merge_writes_nothing_into_a_bank_with_more_refused_lines_than_it_sets_aside(self):
+        # one refused line is set aside and the merge goes on (tests/test_quarantine.py); more
+        # than a handful at once is not the lines' fault, and the merge stops as before
+        self.write(
+            self.FILE,
+            [claim("b1", standing="signed", signed="2026-12-10")]
+            + [claim("long%d" % n, statement="w" * 600) for n in range(6)],
+        )
         before = self.snapshot()
         with self.assertRaises(B.BankUnclean):
             self.merge([submission(1, R4, claims=[claim("n1")])])
@@ -1216,6 +1223,7 @@ class ARefusedLineIsNeverDropped(Bank):
         self.assertEqual(sorted(summary), ["error", "problems", "written"])
         self.assertEqual(summary["written"], [])
         self.assertTrue(summary["problems"][0].startswith(self.FILE + ":2: statement is 600"))
+        self.assertIn("6 lines are refused, more than 5 at once", summary["error"])
 
     def test_the_demote_writes_nothing_into_a_bank_with_a_refused_line(self):
         before = self.snapshot()

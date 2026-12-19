@@ -174,8 +174,38 @@ do the audit's `lapse` and `file`. A line the check refuses is not in what is re
 after the rewrite, with the check then passing because it is gone. So the read refuses a bank
 with any refused claims or readings line, or an id held by two claims files
 (clinical-cme#690, #689): the tool writes nothing, prints them as `problems` and exits 1
-(`lapse` and `file`: 2). Mend the file by a pull request first. Only a tool that writes nothing to the
+(`lapse` and `file`: 2). Only a tool that writes nothing to the
 bank reads in part (the audit's sample, a dry run, `build_queue.py`, `suggest_check.py`).
+
+### Lines set aside
+
+One refused line would so stop every merge until someone mended it. The inbox merge therefore
+sets such lines aside and goes on (`tools/quarantine.py`, which `merge_inbox.py` runs itself
+when its read refuses the bank; the owner's decision of 2026-12-19):
+
+    python3 tools/quarantine.py [--max 5] [--dry-run]
+
+A refused claims or readings line moves, word for word, to the end of `quarantine/<its file's
+path>` (`quarantine/claims/RHEUM/RHEUM-01b.jsonl`), the readings of a claim that goes move with
+it, and `quarantine/log.jsonl` gets a line for each (`at`, `file`, `line`, `claim`, `why`: the
+check's reasons, `follows`: a reading that left only because its claim did). The merge's
+summary names them under `quarantined`, and the job's report and pull request say how many.
+Nothing under `quarantine/` is read by the check, a tool or a round: a claim set aside is out
+of the bank until it is put back. To put one back, mend the line and move it from the
+quarantine file into its own file by a pull request (the check then reads it again); the log
+keeps its line.
+
+Two limits, beyond which nothing is set aside and the merge stops as above:
+
+- at most five lines with a fault of their own at once (readings that only follow their claim
+  are not counted): more means the check changed or a tool is at fault, not the lines, and a
+  person looks first;
+- the bank must check clean once they are out. An id held by two files, a file in the wrong
+  place, a file that cannot be read, or a standing its readings do not show is not a line's
+  fault: every file is put back as it was. Mend that by a pull request first.
+
+The weekly demote and the audit's `file` and `lapse` set nothing aside: they stop on a refused
+line until a merge has set it aside.
 
 ## The weekly audit
 
