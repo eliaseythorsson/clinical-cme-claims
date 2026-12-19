@@ -53,10 +53,11 @@ the lines that pass. The merge first sets the refused lines aside, word for word
 `quarantine/` (tools/quarantine.py: at most QUARANTINE_MAX lines at once, with the readings of
 a claim that goes, and only when the bank then checks clean), reads again and goes on; the
 summary names them under `quarantined` and their files under `written`, and the job reports
-them. When they cannot be set aside (too many at once, or a fault that is not a line's: an id
-in two files) nothing is written to the bank and nothing handled: the refusals file is an
-empty list, no next state is written, the summary holds only `problems` (the refused lines),
-`written` (empty) and `error`, and the exit is 1.
+them. When they cannot be set aside (too many at once, a fault that is not a line's: an id
+in two files, or a write that fails: then every file is put back) nothing is written to the
+bank and nothing handled: the refusals file is an empty list, no next state is written, the
+summary holds only `problems` (the refused lines), `written` (empty) and `error`, and the
+exit is 1.
 
 A submitter's day is the day the page's database last wrote the submission (its `updatedAt` in
 the dump, never the submission's own `created`), else the run's day.

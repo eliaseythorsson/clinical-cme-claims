@@ -173,7 +173,9 @@ class WhatIsSetAside(Quarantine):
         out = Q.quarantine(self.root, at=AT)
         self.assertEqual((out["error"], out["problems"]), (None, []))
         self.assertEqual([q["line"] for q in out["quarantined"]], [2, 3, 4])
-        self.assertEqual([q["claim"] for q in out["quarantined"]], [None, None, None])
+        # the cut text is one line: its id is read from the pieces joined, the second follows
+        self.assertEqual([q["claim"] for q in out["quarantined"]], [None, "cut", "cut"])
+        self.assertEqual([q["follows"] for q in out["quarantined"]], [False, False, True])
         self.assertEqual(self.text(FILE), good)
         # as it stood: the line end it had, and the cut text's two pieces one after the other
         self.assertEqual(self.text("quarantine/" + FILE), "not json at all\r\n" + cut + "\n")
@@ -200,6 +202,170 @@ class WhatIsSetAside(Quarantine):
         self.assertEqual(
             self.text(FILE), "".join(json.dumps(r) + "\r\n" for r in (rows[0], rows[2]))
         )
+
+
+class ALineTheCheckCouldNotRead(Quarantine):
+    """A line that is not JSON still says whose it is, so its readings follow it and are not
+    counted (the review of clinical-cme-claims#85)."""
+
+    def bank(self, bad, readings):
+        self.put(FILE, json.dumps(claim("b1")) + "\n" + bad)
+        self.write(READINGS, readings)
+
+    def test_the_readings_of_a_line_cut_short_follow_it(self):
+        short = json.dumps(claim("short"))[:-40] + "\n"
+        rounds = ["%016x" % n for n in range(1, 7)]
+        self.bank(short, [reading("short", r) for r in rounds])
+        out = Q.quarantine(self.root, at=AT)
+        self.assertEqual((out["error"], out["problems"]), (None, []))
+        self.assertEqual([q["claim"] for q in out["quarantined"]], ["short"] * 7)
+        self.assertEqual([q["follows"] for q in out["quarantined"]], [False] + [True] * 6)
+        self.assertEqual(self.text("quarantine/" + FILE), short)
+        self.assertEqual(self.lines(READINGS), [])
+
+    def test_a_text_cut_in_pieces_is_one_line_of_the_limit_and_takes_its_readings(self):
+        texts = "Widgets\u2028are\x1ctuned\u0085once\u2029a\x0bweek\x0cnow."
+        cut = json.dumps(claim("cut", statement=texts), ensure_ascii=False) + "\n"
+        for escape, raw in (("\\u001c", "\x1c"), ("\\u000b", "\x0b"), ("\\f", "\x0c")):
+            self.assertIn(escape, cut)
+            cut = cut.replace(escape, raw)  # as a tool that escapes nothing would write them
+        self.bank(cut, [reading("cut", R1), reading("cut", R2)])
+        out = Q.quarantine(self.root, at=AT, limit=1)
+        self.assertEqual((out["error"], out["problems"]), (None, []))
+        self.assertEqual([q["follows"] for q in out["quarantined"]], [False] + [True] * 8)
+        self.assertEqual({q["claim"] for q in out["quarantined"]}, {"cut"})
+        self.assertEqual(self.text("quarantine/" + FILE), cut)
+
+    def test_two_cut_texts_one_after_the_other_are_two_lines(self):
+        cut = [
+            json.dumps(claim(c, statement="Widgets\u2028are tuned."), ensure_ascii=False) + "\n"
+            for c in ("c1", "c2")
+        ]
+        self.bank("".join(cut), [reading("c2", R1)])
+        before = self.snapshot()
+        self.assertIn("2 lines are refused", Q.quarantine(self.root, at=AT, limit=1)["error"])
+        self.assertEqual(self.snapshot(), before)
+        out = Q.quarantine(self.root, at=AT, limit=2)
+        self.assertEqual(
+            [(q["claim"], q["follows"]) for q in out["quarantined"]],
+            [("c1", False), ("c1", True), ("c2", False), ("c2", True), ("c2", True)],
+        )
+
+    def test_only_pieces_that_stand_together_are_joined(self):
+        # a line broken inside its text, with a good line between the halves: two faults
+        whole = json.dumps(claim("x"))
+        cut = whole.index("tuned")
+        good = json.dumps(claim("b2")) + "\n"
+        self.put(FILE, whole[:cut] + "\n" + good + whole[cut:] + "\n")
+        self.write(READINGS, [])
+        out = Q.quarantine(self.root, at=AT)
+        self.assertEqual(
+            [(q["line"], q["claim"], q["follows"]) for q in out["quarantined"]],
+            [(1, "x", False), (3, None, False)],
+        )
+        self.assertEqual(self.text(FILE), good)
+
+    def test_a_line_that_names_no_id_takes_no_reading_with_it(self):
+        junk = [reading("nobody", "%016x" % n) for n in range(1, 6)]
+        self.bank("not json at all\n", junk)
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT)
+        self.assertIn("6 lines are refused, more than 5 at once", out["error"])
+        self.assertEqual(self.snapshot(), before)
+        # nor do lines that name no claim follow a line that names no id
+        self.put(READINGS, "junk\n" * 5)
+        self.assertIn("6 lines are refused", Q.quarantine(self.root, at=AT)["error"])
+
+    def test_an_id_named_by_a_line_cut_short_that_a_whole_line_holds_takes_no_reading(self):
+        short = json.dumps(claim("b1"))[:-40] + "\n"
+        self.put(FILE, json.dumps(claim("b1", standing="corroborated")) + "\n" + short)
+        self.write(READINGS, [reading("b1", R1)])
+        out = Q.quarantine(self.root, at=AT)
+        self.assertEqual([(q["file"], q["follows"]) for q in out["quarantined"]], [(FILE, False)])
+        self.assertEqual(self.lines(READINGS), [reading("b1", R1)])
+
+
+class AWriteThatFails(Quarantine):
+    """A line leaves its file only once it is kept: whatever fails on the way, every file is as
+    it was (the review of clinical-cme-claims#85)."""
+
+    def failing(self, when):
+        real, calls = Q._write, []
+
+        def write(path, text):
+            calls.append(path)
+            if when(len(calls), path) and not getattr(write, "off", False):
+                raise OSError(28, "No space left on device")
+            real(path, text)
+
+        Q._write = write
+        self.addCleanup(setattr, Q, "_write", real)
+        return write
+
+    def test_the_quarantines_files_are_written_before_the_banks(self):
+        write, seen = Q._write, []
+        Q._write = lambda path, text: (
+            seen.append(os.path.relpath(path, self.root)),
+            write(path, text),
+        )
+        self.addCleanup(setattr, Q, "_write", write)
+        Q.quarantine(self.root, at=AT)
+        firsts = [p.replace(os.sep, "/").split("/")[0] for p in seen]
+        self.assertEqual(firsts, ["quarantine"] * 3 + ["claims", "readings"])
+
+    def test_a_write_that_fails_at_any_step_leaves_every_file_as_it_was(self):
+        before = self.snapshot()
+        for step in range(1, 6):
+            write = self.failing(lambda n, path, step=step: n == step)
+            out = Q.quarantine(self.root, at=AT)
+            write.off = True
+            self.assertIn("could not be written (OSError)", out["error"], step)
+            self.assertEqual((out["quarantined"], out["written"]), ([], []))
+            self.assertTrue(out["problems"])
+            self.assertEqual(self.snapshot(), before, step)
+            self.assertFalse(os.path.exists(os.path.join(self.root, "quarantine")))
+
+    def test_a_file_where_the_folder_goes_stops_it_and_the_merge(self):
+        self.put("quarantine", "a file, not a folder\n")
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT)
+        self.assertIn("could not be written", out["error"])
+        self.assertEqual(self.snapshot(), before)
+        with self.assertRaises(B.BankUnclean) as stop:
+            self.merge([submission(1, R4, claims=[claim("n1")])])
+        self.assertIn("could not be written", str(stop.exception))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_an_error_that_is_not_the_disks_puts_the_files_back_and_is_raised(self):
+        real = check.check
+        calls = []
+
+        def boom(*args, **kwargs):
+            calls.append(1)
+            raise RuntimeError("a fault of the tools")
+
+        before = self.snapshot()
+        check.check = boom
+        self.addCleanup(setattr, check, "check", real)
+        with self.assertRaises(RuntimeError):
+            Q.quarantine(self.root, at=AT)
+        check.check = real
+        self.assertEqual(calls, [1])  # raised by the check after the writes
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_quarantine_file_that_cannot_be_read_stops_it_before_any_write(self):
+        path = os.path.join(self.root, "quarantine", *FILE.split("/"))
+        os.makedirs(os.path.dirname(path))
+        with open(path, "wb") as fh:
+            fh.write(b"\xff\xfe\n")
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT)
+        self.assertIn("under quarantine/ cannot be read (UnicodeDecodeError)", out["error"])
+        self.assertEqual((out["quarantined"], out["written"]), ([], []))
+        self.assertEqual(self.snapshot(), before)
+        with self.assertRaises(B.BankUnclean) as stop:
+            self.merge()
+        self.assertIn("cannot be read", str(stop.exception))
 
 
 class TheLimits(Quarantine):

@@ -188,20 +188,31 @@ when its read refuses the bank; the owner's decision of 2026-12-19):
 A refused claims or readings line moves, word for word, to the end of `quarantine/<its file's
 path>` (`quarantine/claims/RHEUM/RHEUM-01b.jsonl`), the readings of a claim that goes move with
 it, and `quarantine/log.jsonl` gets a line for each (`at`, `file`, `line`, `claim`, `why`: the
-check's reasons, `follows`: a reading that left only because its claim did). The merge's
+check's reasons, `follows`: a line that left only with another, which is a reading of a claim
+set aside or a later piece of a text that a line separator cut). The quarantine's files are
+written first and the bank's last, and a write that fails puts every file back: a line leaves
+its file only once it is kept. The merge's
 summary names them under `quarantined`, and the job's report and pull request say how many.
 Nothing under `quarantine/` is read by the check, a tool or a round: a claim set aside is out
 of the bank until it is put back. To put one back, mend the line and move it from the
-quarantine file into its own file by a pull request (the check then reads it again); the log
-keeps its line.
+quarantine file into its own file by a pull request, with the readings that followed it (the
+check then reads them again); the log keeps its lines. While a claim is set aside, a reading
+or a signature of it that reaches the inbox is refused and logged as any reading of no claim
+is, and is not read again once the claim is back; and a submission may file a new claim under
+its id, in which case the line set aside needs a new id before it goes back.
+
+A claim's readings follow it only when its line still says whose it is: a whole JSON line, a
+text cut by a line separator, or a line cut short that still names its id. The readings of a
+line that names no id count as faults of their own.
 
 Two limits, beyond which nothing is set aside and the merge stops as above:
 
-- at most five lines with a fault of their own at once (readings that only follow their claim
-  are not counted): more means the check changed or a tool is at fault, not the lines, and a
+- at most five lines with a fault of their own at once (lines that only follow another are
+  not counted): more means the check changed or a tool is at fault, not the lines, and a
   person looks first;
 - the bank must check clean once they are out. An id held by two files, a file in the wrong
-  place, a file that cannot be read, or a standing its readings do not show is not a line's
+  place, a file that cannot be read (a byte order mark at a file's start reads as a fault of
+  its first line), or a standing its readings do not show is not a line's
   fault: every file is put back as it was. Mend that by a pull request first.
 
 The weekly demote and the audit's `file` and `lapse` set nothing aside: they stop on a refused
