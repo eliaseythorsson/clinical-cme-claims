@@ -22,12 +22,31 @@ if ROOT not in sys.path:
 import check  # noqa: E402 -- check.py sits at the repository's root, above tools/
 
 
-def read_bank(root=ROOT, points=None):
+class BankUnclean(ValueError):
+    """The bank holds a line the check refuses. `problems`: each as "<path>:<line>: <why>"."""
+
+    def __init__(self, problems):
+        self.problems = list(problems)
+        ValueError.__init__(
+            self,
+            "the bank does not check clean (%d problems); nothing written" % len(self.problems),
+        )
+
+
+def read_bank(root=ROOT, points=None, partial=False):
     """(bank, order, readings): the bank of every claims file under `root` with the readings of
     every readings file counted on it (check.bank_from_files), the sub-topics in file order with
-    their claim ids ({sub-topic: [ids]}), and the readings as read ({sub-topic: [reading]})."""
+    their claim ids ({sub-topic: [ids]}), and the readings as read ({sub-topic: [reading]}).
+
+    A line the check refuses is not in what is read, and `write_bank` writes a file from what was
+    read: the line would be gone from every file a run touches, and the check after the run would
+    pass because it is gone (clinical-cme#690). So the read raises `BankUnclean` when any claims
+    or readings line is refused, and no tool writes a file it read only in part. It raises too
+    on an id held by two claims files: the tools find and patch a claim by its id alone
+    (clinical-cme#689), so a change meant for one would reach the other. `partial`: read what
+    passes and leave the rest out, only for a caller that writes nothing to the bank."""
     points = check.load_points() if points is None else points
-    claims, order, readings = [], {}, {}
+    claims, order, readings, problems, held = [], {}, {}, [], {}
     for folder in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER):
         top = os.path.join(root, folder)
         if not os.path.isdir(top):
@@ -39,11 +58,22 @@ def read_bank(root=ROOT, points=None):
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
             if folder == check.BANK_FOLDER:
-                found = check.read_bank_file(text, points=points, point=sub)[0]
+                found, refused = check.read_bank_file(text, points=points, point=sub)
                 claims.extend(found)
                 order[sub] = [c["id"] for c in found]
             else:
-                readings[sub] = check.read_readings_file(text, points=points, point=sub)[0]
+                readings[sub], refused = check.read_readings_file(text, points=points, point=sub)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            problems.extend("%s:%s" % (rel, p[len("line ") :]) for p in refused)
+            if folder == check.BANK_FOLDER:
+                problems.extend(
+                    "%s: id %s is also in %s: an id is one claim's in the whole bank"
+                    % (rel, cid, held[cid])
+                    for cid in order[sub]
+                    if held.setdefault(cid, rel) != rel
+                )
+    if problems and not partial:
+        raise BankUnclean(problems)
     every = [r for rs in readings.values() for r in rs]
     return check.bank_from_files(claims, every), order, readings
 

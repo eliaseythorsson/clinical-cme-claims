@@ -426,23 +426,32 @@ def claim_needs_signature(claim):
 # names one, a decision point it has; a url (and a full-text url) on https that names no private,
 # loopback or link-local address; and, in a submission, no standing above checked and no
 # signature. The claims repository's `check.py` runs the same check.
+#
+# A claim comes from a submitter, so every pattern below ends in `\Z` (#688): `$` also matches
+# before a final line end, and an id, point, date or url that ends in one would pass. No text
+# holds a character a line ends on (`str.splitlines` breaks on more than `\n`: U+000B, U+000C,
+# U+001C to U+001E, U+0085, U+2028, U+2029), since a bank file is one claim a line, nor a lone
+# surrogate, which no file can be written with. A date is a day of the calendar, a tier the
+# integer 1, 2 or 3.
 
-CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-CLAIM_POINT_RE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)(?:#([1-9][0-9]*))?$")
-CLAIM_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-CLAIM_AT_RE = re.compile(  # a date, or an ISO time
-    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?$"
+CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+CLAIM_POINT_RE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)(?:#([1-9][0-9]*))?\Z")
+CLAIM_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")  # the shape; claim_date_ok the day
+CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_ok checks the day)
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?\Z"
 )
-CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"]+$")
-CLAIM_ROUND_RE = re.compile(r"^[0-9a-f]{16,64}$")  # an anonymous hash, never a name
-CLAIM_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# what no text holds: a line end, another control character, a lone surrogate
+CLAIM_UNWRITABLE = r"\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff"
+CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"" + CLAIM_UNWRITABLE + r"]+\Z")
+CLAIM_ROUND_RE = re.compile(r"^[0-9a-f]{16,64}\Z")  # an anonymous hash, never a name
+CLAIM_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 CLAIM_PRIVATE_HOSTS = ("localhost", "local", "internal", "intranet", "lan", "home", "arpa", "test")
 CLAIM_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # an IPv4 address in its last 32 bits
 CLAIM_MARKUP_RE = re.compile(
     r"<\s*/?\s*[A-Za-z!?][^<>]*>"  # an HTML tag or comment
     r"|&(?:[A-Za-z]+|#[0-9]+);"  # an HTML entity
     r"|\]\(|\*\*|__|`"  # a Markdown link, emphasis or code
-    r"|[\x00-\x1f\x7f]"  # a line break or another control character
+    r"|[" + CLAIM_UNWRITABLE + r"]"  # a line end, another control character, a lone surrogate
 )
 CLAIM_LINK_RE = re.compile(
     r"[A-Za-z][A-Za-z0-9+.-]*://|\bwww\.|\bmailto:"
@@ -467,6 +476,22 @@ def _claim_text_problems(name, text):
 
 def _claim_string(value):
     return isinstance(value, str) and value.strip() != ""
+
+
+def claim_date_ok(value):
+    """True for a day of the calendar written YYYY-MM-DD: 2026-99-99 has the shape and is none."""
+    if not (isinstance(value, str) and CLAIM_DATE_RE.match(value)):
+        return False
+    try:
+        datetime.date(int(value[:4]), int(value[5:7]), int(value[8:10]))
+    except ValueError:
+        return False
+    return True
+
+
+def claim_at_ok(value):
+    """True for a date or an ISO time (CLAIM_AT_RE) whose date is a day of the calendar."""
+    return isinstance(value, str) and bool(CLAIM_AT_RE.match(value)) and claim_date_ok(value[:10])
 
 
 def claim_url_problems(name, url):
@@ -553,7 +578,7 @@ def claim_problems(claim, points=None, submission=False):
     if "kind" in claim and claim["kind"] not in CLAIM_KINDS:
         out.append("kind: one of %s" % ", ".join(CLAIM_KINDS))
     tier = claim.get("tier")
-    if "tier" in claim and (isinstance(tier, bool) or tier not in CLAIM_TIERS):
+    if "tier" in claim and not (type(tier) is int and tier in CLAIM_TIERS):  # not 1.0, True, []
         out.append("tier: 1, 2 or 3")
 
     if "source" in claim:
@@ -627,12 +652,10 @@ def claim_problems(claim, points=None, submission=False):
             )
     if "origin" in claim and claim["origin"] not in CLAIM_ORIGINS:
         out.append("origin: round or library")
-    if "checked" in claim and not (
-        isinstance(claim["checked"], str) and CLAIM_DATE_RE.match(claim["checked"])
-    ):
+    if "checked" in claim and not claim_date_ok(claim["checked"]):
         out.append("checked: the date it was checked, YYYY-MM-DD")
     if "signed" in claim:
-        if not (isinstance(claim["signed"], str) and CLAIM_DATE_RE.match(claim["signed"])):
+        if not claim_date_ok(claim["signed"]):
             out.append("signed: the date of its signature, YYYY-MM-DD")
         elif submission:
             out.append("signed: a submission is not signed; a physician signs in the bank")
@@ -666,7 +689,7 @@ def _claim_history_problems(claim, submission):
             extra = sorted(set(entry) - set(allowed))
             if extra:
                 out.append("%s: fields not in the format: %s" % (where, ", ".join(extra)))
-            if not (isinstance(entry.get("at"), str) and CLAIM_AT_RE.match(entry["at"])):
+            if not claim_at_ok(entry.get("at")):
                 out.append("%s: at, the date or ISO time" % where)
             if name == "comments":
                 note = entry.get("note")
@@ -807,9 +830,7 @@ def claim_reading_problems(reading, points=None, claim=None):
         isinstance(reading["round"], str) and CLAIM_ROUND_RE.match(reading["round"])
     ):
         out.append("round: an anonymous hash, 16 to 64 hex digits, never a name")
-    if "date" in reading and not (
-        isinstance(reading["date"], str) and CLAIM_DATE_RE.match(reading["date"])
-    ):
+    if "date" in reading and not claim_date_ok(reading["date"]):
         out.append("date: the date it was read, YYYY-MM-DD")
     verdict = reading.get("verdict")
     if "verdict" in reading and verdict not in CLAIM_VERDICTS:
@@ -1133,7 +1154,7 @@ def _claims_edit(bank, c, who, action, clinicians, points):
     at = action.get("at")
     if not isinstance(fields, dict) or not fields or set(fields) - set(CLAIM_EDITABLE):
         return _bank_refuse(bank, "an edit changes only %s." % ", ".join(CLAIM_EDITABLE))
-    if not (isinstance(at, str) and CLAIM_AT_RE.match(at)):
+    if not claim_at_ok(at):
         return _bank_refuse(bank, "an edit is dated: at, the date or ISO time.")
     edited = {k: v for k, v in c.items() if k in CLAIM_FIELDS + CLAIM_OPTIONAL}
     for k, v in fields.items():
@@ -1424,9 +1445,9 @@ def standing_problems(claims, readings):
 EMPTY_FOLDER = "empty"
 EMPTY_FIELDS = ("point", "date", "tries", "sources")
 EMPTY_TAG_MAX = 200
-EMPTY_SHA_RE = re.compile(r"^[0-9a-f]{16}$")
+EMPTY_SHA_RE = re.compile(r"^[0-9a-f]{16}\Z")  # `\Z`: `$` lets a final line end through
 EMPTY_POINT_RE = re.compile(
-    r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)#([1-9][0-9]*)$"
+    r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)#([1-9][0-9]*)\Z"
 )  # CLAIM_POINT_RE's, numbered
 
 

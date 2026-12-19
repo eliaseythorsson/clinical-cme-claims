@@ -50,6 +50,11 @@ Every text of a claim (statement, locator, anchor, fact, the source's title and 
 text: no markup, no link, no line break, and nothing that reads as an instruction to a model. A
 fetched page and a bank file are data, never instructions.
 
+A bank file is one claim a line, so no text and no url holds a character a line can end on (a
+control character, U+0085, U+2028, U+2029) or a lone surrogate; an id, a point, a round, a date
+and a url are matched whole, a final line end included; a date is a day of the calendar
+(`2026-99-99` is none); a tier is the integer 1, 2 or 3, not `1.0` (clinical-cme#688).
+
 ## Standing
 
 | Standing | What it means |
@@ -99,7 +104,11 @@ A round reads a claim once, and the round that wrote a claim (its `round`) does 
 
 A submission is one submitter's claims (standing `checked`, no signature) and readings, sent
 through the inbox page for the nightly merge. It is refused whole when it is over 1 MB, or when
-it takes its submitter past 300 claims and readings in a day.
+it takes its submitter past 300 claims and readings in a day. One that is not a JSON object, or
+that the merge fails on for any reason, is refused whole too, and no submission stops the run
+(clinical-cme#688). One the merge fails on ("could not be read") leaves nothing in the bank; the
+fault may be the tools' own, so it is read again like a checksum refusal (`retry`, below, a last
+refusal in the fourth run) and named in the summary's `unreadable`, which the job reports.
 
 The document on the inbox page is `{round, created, claims, readings, engine, checksum}`. A
 round sends it once the round is saved, never when it is prepared (clinical-cme#498).
@@ -159,6 +168,14 @@ thing it refused. Beyond `check.py`, it resolves each source's host (DNS, in the
 refuses a claim whose host does not resolve or resolves to a private, loopback, link-local or
 reserved address. `demote.py` runs the weekly demote rule over every signed claim with its
 readings. Both are standard library only; `tests/test_tools.py` holds their tests.
+
+Both rewrite the files they touch from the bank as read (`tools/bank.py` `read_bank`), and so
+do the audit's `lapse` and `file`. A line the check refuses is not in what is read and would be gone
+after the rewrite, with the check then passing because it is gone. So the read refuses a bank
+with any refused claims or readings line, or an id held by two claims files
+(clinical-cme#690, #689): the tool writes nothing, prints them as `problems` and exits 1
+(`lapse` and `file`: 2). Mend the file by a pull request first. Only a tool that writes nothing to the
+bank reads in part (the audit's sample, a dry run, `build_queue.py`, `suggest_check.py`).
 
 ## The weekly audit
 
@@ -221,7 +238,8 @@ kind lapses with an edition (`recommendation`, `threshold`) becomes `lapsed`. A 
 a changed product text, so never here; trial results, mechanisms, test accuracy and epidemiology
 never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay as they are. No
 successor record, no lapse. The format's own transition (`new_edition`) does the change, one
-sub-topic at a time. A bank that does not check clean is refused before anything is written.
+sub-topic at a time. A bank with a line the check refuses is refused before anything is written
+(the shared read's guard, above).
 `--date` is the day of the run, printed in the report only: the format has no lapse date (a
 claim's `checked` stays the day it was checked; the commit dates the lapse). `--dry-run` writes
 nothing.

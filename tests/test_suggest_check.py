@@ -175,6 +175,11 @@ class Command(unittest.TestCase):
         )
         code, out = self.main(bad, "--against", passage, "--root", self.root, "--offline")
         self.assertEqual((code, out["ok"]), (1, False))
+        # it writes nothing to the bank, so a refused line beside the claim does not stop it
+        with open(os.path.join(self.root, "claims", "RHEUM", "RHEUM-01b.jsonl"), "a") as fh:
+            fh.write(json.dumps(dict(claim("b2"), kind="rumour")) + "\n")
+        code, out = self.main(sug, "--against", passage, "--root", self.root, "--offline")
+        self.assertEqual((code, out["ok"]), (0, True))
 
     def test_an_unreadable_file(self):
         code, out = self.main(os.path.join(self.root, "none.json"), "--offline")

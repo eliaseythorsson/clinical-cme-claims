@@ -869,5 +869,368 @@ class Demote(Bank):
         self.assertTrue(check.load_points())
 
 
+def boom(host):
+    """A resolver that fails as no check expects, for one host: the merge raises on its claim."""
+    if host == "boom.example.com":
+        raise RuntimeError("the resolver broke")
+    return PUBLIC
+
+
+class OneSubmissionCannotStopTheMerge(Bank):
+    """clinical-cme#688: each of these crashed the merge or left a bank file that no longer
+    parsed, and the same submission was read again at every run. Now the claim, or the
+    submission, is refused and logged, the rest of the run is filed, and the bank checks clean."""
+
+    GOOD = "inbox/u_bjorn/submissions/s9"
+
+    def run_with(self, bad):
+        good = submission(9, R4, claims=[claim("good")], who="u_bjorn")
+        good["data"]["created"] = "2026-12-14T23:00:00Z"  # after the bad one
+        out, refusals = self.merge([bad, good])
+        self.assertClean(out)
+        self.assertEqual(
+            sorted(out["submissions"]), sorted([bad["path"], self.GOOD])
+        )  # both handled
+        self.assertIn("good", self.claims())
+        path = os.path.join(self.root, "claims", "RHEUM", "RHEUM-01b.jsonl")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(len(text.splitlines()), text.count("\n"))  # one claim a line
+        return out, [r["reason"] for r in refusals if r["submission"] == bad["path"]]
+
+    def test_a_claim_the_entry_check_once_let_through_or_raised_on_is_refused(self):
+        rows = {
+            "tier-list": {"tier": []},
+            "tier-float": {"tier": 1.0},
+            "surrogate": {"statement": "Widgets are tuned \ud800 once a week."},
+            "ls-statement": {"statement": "Widgets are tuned\u2028once a week."},
+            "nel-locator": {"locator": "Section 2\x85table 1"},
+            "point-end": {"point": "RHEUM-01b\n"},
+            "url-end": {"url": "https://example.org/x\n"},
+            "date": {"checked": "2026-99-99"},
+        }
+        for cid, fields in rows.items():
+            with self.subTest(cid):
+                out, reasons = self.run_with(submission(1, R1, claims=[claim(cid, **fields)]))
+                self.assertEqual(out["claims"], 1)  # the good one
+                self.assertNotIn(cid, self.claims())
+                self.assertEqual(len(reasons), 1)
+                self.assertTrue(reasons[0].startswith("claim %s: " % cid), reasons)
+                self.setUp()
+        bad = claim("id-end\n", url="https://example.org/x")  # only its id is wrong
+        out, reasons = self.run_with(submission(1, R1, claims=[bad]))
+        self.assertEqual((out["claims"], len(reasons)), (1, 1))
+        self.assertIn("id:", reasons[0])
+        self.assertEqual(
+            os.listdir(os.path.join(self.root, "claims", "RHEUM")), ["RHEUM-01b.jsonl"]
+        )
+
+    def test_a_reading_with_a_line_end_or_a_day_that_is_none_is_refused(self):
+        for n, fields in enumerate(
+            (
+                {"date": "2026-99-99"},
+                {"date": "2026-12-14\n"},
+                {"claim": "b2\n"},
+                {"point": "RHEUM-01b\n"},
+            )
+        ):
+            with self.subTest(n):
+                bad = submission(1, R1, readings=[dict(reading("b2", R1), **fields)])
+                out, reasons = self.run_with(bad)
+                self.assertEqual((out["readings"], len(reasons)), (0, 1))
+                self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [])
+                self.setUp()
+
+    def test_a_submission_whose_data_is_not_an_object_is_refused_by_its_shape(self):
+        for data in ([], [{"created": AT}], "text", 5, None, True):
+            with self.subTest(data=data):
+                out, reasons = self.run_with(dict(submission(1, R1), data=data))
+                self.assertEqual(reasons, ["refused whole: not a JSON object"])
+                self.setUp()
+        # a signature whose data is a list is not read either, and stops nothing
+        out, refusals = self.merge(
+            signatures=[{"id": "g1", "data": []}, signature(2, "b2", "sign")]
+        )
+        self.assertEqual(out["signed"], 1)
+        self.assertEqual(self.claims()["b2"]["standing"], "signed")
+
+    def test_a_created_or_a_database_time_on_no_day_is_not_taken(self):
+        bad = submission(1, R1, claims=[claim("n1")], created="2026-99-99T20:00:00Z")
+        out, reasons = self.run_with(bad)
+        self.assertEqual(reasons, ["refused whole: created: an ISO time"])
+        self.setUp()
+        bad = submission(1, R1, claims=[claim("n1")], created="2026-12-14T20:00:00Z\n")
+        self.assertEqual(self.run_with(bad)[1], ["refused whole: created: an ISO time"])
+        self.setUp()
+        # an `updatedAt` that is no time counts on the run's day, as one that is missing does
+        subs = [
+            dict(submission(1, R1, claims=[claim("g%d" % i) for i in range(200)]), updatedAt=AT),
+            dict(
+                submission(2, R2, claims=[claim("h%d" % i) for i in range(150)]),
+                updatedAt="2026-99-99T00:00:00Z",
+            ),
+        ]
+        out, refusals = self.merge(subs)
+        self.assertEqual(out["claims"], 200)
+        self.assertIn("at most 300 a day", refusals[0]["reason"])
+
+    def test_a_submission_the_merge_raises_on_is_refused_whole_and_leaves_nothing(self):
+        bad = submission(
+            1,
+            R1,
+            claims=[claim("m%d" % i) for i in range(200)]
+            + [claim("boom", url="https://boom.example.com/x")],
+            readings=[reading("b2", R1, "disagree")],
+        )
+        bad["data"]["engine"] = "8.13.0"
+        later = submission(2, R2, claims=[claim("k%d" % i) for i in range(150)])
+        later["data"]["created"] = "2026-12-14T22:00:00Z"
+        with self.assertRaises(RuntimeError):  # what the submission does without the guard
+            B.claim_hosts_problems(bad["data"]["claims"][-1], boom, {})
+        good = submission(9, R4, claims=[claim("good")], who="u_bjorn")
+        good["data"]["created"] = "2026-12-14T23:00:00Z"
+        dump = {"submissions": [bad, later, good]}
+        out, refusals = merge_inbox.merge(dump, root=self.root, resolver=boom, at=AT)
+        self.assertClean(out)
+        self.assertEqual(
+            [(r["submission"], r["reason"]) for r in refusals],
+            [
+                (
+                    bad["path"],
+                    "refused whole: could not be read (RuntimeError); read again next run",
+                )
+            ],
+        )
+        claims = self.claims()
+        self.assertEqual(len(claims), 2 + 150 + 1)  # nothing of the bad one; all of the others
+        self.assertFalse([c for c in claims if c.startswith("m") or c == "boom"])
+        self.assertEqual(claims["b2"]["standing"], "checked")  # its reading is not counted
+        self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [])
+        # its 201 claims and readings do not count towards its submitter's day: 150 more fit
+        self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (151, 0, 2))
+        self.assertEqual(out["refused"], 1)
+        # not final and not silent: read again next run, and named for the job's report
+        self.assertEqual((out["retry"], out["unreadable"]), ([bad["path"]], [bad["path"]]))
+        self.assertEqual(out["submissions"], [bad["path"], later["path"], good["path"]])
+        state, ended, _ = merge_inbox.next_state({"last": None, "merged_ids": []}, out, AT)
+        self.assertEqual(state["merged_ids"], [later["path"], good["path"]])
+        self.assertEqual((state["retry"], ended), ({bad["path"]: 1}, []))
+
+    def test_a_fault_of_the_tools_does_not_use_up_the_inbox(self):
+        """The reducer itself raising (a bug of ours, not a submitter's document): no submission
+        is handled, each is named, and the same documents are merged once the fault is mended."""
+        subs = [submission(n, r, claims=[claim("n%d" % n)]) for n, r in ((1, R1), (2, R2))]
+        paths = [sub["path"] for sub in subs]
+        reduce = check.claims_reduce
+
+        def broken(*args, **kw):
+            raise KeyError("a bug in the reducer")
+
+        check.claims_reduce = broken
+        try:
+            out, refusals = self.merge(subs)
+        finally:
+            check.claims_reduce = reduce
+        self.assertClean(out)
+        self.assertEqual((out["claims"], out["written"]), (0, []))
+        self.assertEqual((out["retry"], out["unreadable"]), (paths, paths))
+        self.assertEqual(
+            [r["reason"] for r in refusals],
+            ["refused whole: could not be read (KeyError); read again next run"] * 2,
+        )
+        state, ended, _ = merge_inbox.next_state({"last": None, "merged_ids": []}, out, AT)
+        self.assertEqual((state["merged_ids"], state["retry"]), ([], dict.fromkeys(paths, 1)))
+        # mended: the next run reads the same paths (they are in `retry`) and files them
+        out, refusals = self.merge(subs)
+        self.assertEqual(
+            (out["claims"], out["retry"], out["unreadable"], refusals), (2, [], [], [])
+        )
+        state, ended, _ = merge_inbox.next_state(state, out, AT)
+        self.assertEqual((state["merged_ids"], state["retry"]), (paths, {}))
+        # never mended: bounded as a checksum refusal is, handled in its RETRY_RUNS-th run
+        last = {"last": None, "merged_ids": [], "retry": {paths[0]: merge_inbox.RETRY_RUNS - 1}}
+        summary = {"submissions": paths[:1], "retry": paths[:1], "unreadable": paths[:1]}
+        state, ended, _ = merge_inbox.next_state(last, summary, AT)
+        self.assertEqual((state["merged_ids"], state["retry"], ended), (paths[:1], {}, paths[:1]))
+
+    def test_a_time_on_no_day_is_no_time_for_a_signature_the_state_or_the_run(self):
+        none = "2026-99-99T02:00:00Z"
+        out, refusals = self.merge(signatures=[signature(1, "b2", "sign", at=none)])
+        self.assertEqual(out["signed"], 0)
+        self.assertEqual(refusals[0]["reason"], "signature: at, an ISO time")
+        self.assertEqual(self.claims()["b2"]["standing"], "checked")
+        self.assertIn("last", merge_inbox.state_problem({"last": none, "merged_ids": []}))
+        self.assertIsNone(merge_inbox.state_problem({"last": AT, "merged_ids": []}))
+        dump = os.path.join(self.root, "dump.json")
+        with open(dump, "w", encoding="utf-8") as fh:
+            json.dump({"submissions": []}, fh)
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(
+            SystemExit
+        ) as stop:
+            merge_inbox.main([dump, "--at", none, "--root", self.root, "--no-resolve"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("--at", err.getvalue())
+
+    def test_only_the_submission_that_raised_is_put_back(self):
+        first = submission(1, R1, claims=[claim("n1")], readings=[reading("b2", R1)])
+        first["data"]["created"] = "2026-12-14T19:00:00Z"
+        bad = submission(
+            2, R2, claims=[claim("n2"), claim("boom", url="https://boom.example.com/x")]
+        )
+        slip = submission(3, R3, claims=[claim("n3")])
+        slip["data"].update(created="2026-12-14T18:00:00Z", engine="9.0.0")  # no checksum: retried
+        dump = {"submissions": [slip, first, bad]}
+        out, refusals = merge_inbox.merge(dump, root=self.root, resolver=boom, at=AT)
+        self.assertClean(out)
+        self.assertEqual(sorted(self.claims()), ["b1", "b2", "n1"])
+        self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [reading("b2", R1)])
+        self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (1, 1, 1))
+        # both are read again; only the one the merge raised on is `unreadable`
+        self.assertEqual(out["retry"], [slip["path"], bad["path"]])
+        self.assertEqual(out["unreadable"], [bad["path"]])
+        self.assertEqual(len(refusals), 2)
+
+    def test_a_lone_surrogate_in_a_path_or_an_id_does_not_stop_the_command_line(self):
+        odd = "inbox/u_anna/submissions/s\ud800"
+        bad = dict(submission(1, R1, claims=[claim("x\udfff"), claim("n1")]), path=odd)
+        files = {
+            n: os.path.join(self.root, n + ".json") for n in ("dump", "refused", "state", "next")
+        }
+        with open(files["dump"], "w", encoding="utf-8") as fh:
+            json.dump({"submissions": [bad]}, fh)  # escaped, as the page's JSON gives it
+        with open(files["state"], "w", encoding="utf-8") as fh:
+            json.dump({"last": None, "merged_ids": []}, fh)
+        argv = [files["dump"], "--refusals", files["refused"], "--state", files["state"]]
+        argv += ["--state-out", files["next"], "--at", AT, "--root", self.root, "--no-resolve"]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(merge_inbox.main(argv), 0)
+        printed.getvalue().encode("utf-8")  # what a pipe or a file takes
+        summary = json.loads(printed.getvalue())
+        self.assertEqual((summary["submissions"], summary["claims"]), ([odd], 1))
+        with open(files["next"], encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["merged_ids"], [odd])  # the path as it is on the page
+        with open(files["refused"], encoding="utf-8") as fh:
+            refusals = json.load(fh)
+        self.assertEqual(len(refusals), 1)
+        self.assertTrue(refusals[0]["reason"].startswith("claim x\udfff: id:"), refusals)
+        self.assertEqual(
+            merge_inbox.dumps(["\u00b5g \u2265 3", "a\ud800"]),
+            '[\n "\u00b5g \u2265 3",\n "a\\ud800"\n]',
+        )
+
+    def test_a_surrogate_counts_towards_the_size(self):
+        big = [claim("s%d" % i, statement="\ud800" * 400) for i in range(900)]  # over 1 MB
+        out, reasons = self.run_with(submission(1, R1, claims=big))
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("1 MB", reasons[0])
+
+
+class ARefusedLineIsNeverDropped(Bank):
+    """clinical-cme#690: a tool that rewrites a file from the lines the check passes would lose
+    the refused one, and the check after it would pass. The shared read refuses such a bank."""
+
+    FILE = "claims/RHEUM/RHEUM-01b.jsonl"
+
+    def setUp(self):
+        super().setUp()
+        self.write(
+            self.FILE,
+            [
+                claim("b1", standing="signed", signed="2026-12-10"),
+                claim("long", statement="w" * 600),
+            ],
+        )
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [reading("b1", r, "disagree", date="2026-12-13") for r in (R1, R2, R3)],
+        )
+
+    def snapshot(self):
+        out = {}
+        for folder, _, names in os.walk(self.root):
+            for n in names:
+                with open(os.path.join(folder, n), "rb") as fh:
+                    out[os.path.relpath(os.path.join(folder, n), self.root)] = fh.read()
+        return out
+
+    def test_the_read_names_every_refused_line_and_reads_in_part_only_when_told(self):
+        self.write("claims/RHEUM/RHEUM-01a.jsonl", [claim("a1", "RHEUM-01a")])
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            self.lines("readings/RHEUM/RHEUM-01b.jsonl") + [reading("b1", "anna")],
+        )
+        with self.assertRaises(B.BankUnclean) as stop:
+            B.read_bank(self.root)
+        self.assertIsInstance(stop.exception, ValueError)
+        found = stop.exception.problems
+        self.assertEqual(len(found), 2)
+        self.assertTrue(found[0].startswith("claims/RHEUM/RHEUM-01b.jsonl:2: statement is 600"))
+        self.assertTrue(found[1].startswith("readings/RHEUM/RHEUM-01b.jsonl:4: round:"), found)
+        bank, order, readings = B.read_bank(self.root, partial=True)
+        self.assertEqual(order, {"RHEUM-01a": ["a1"], "RHEUM-01b": ["b1"]})
+        self.assertEqual(len(readings["RHEUM-01b"]), 3)
+
+    def test_an_id_in_two_files_is_refused_the_read_since_the_tools_find_by_id_alone(self):
+        self.write(self.FILE, [claim("b1"), claim("b2")])
+        self.write("claims/RHEUM/RHEUM-01a.jsonl", [claim("b2", "RHEUM-01a")])
+        before = self.snapshot()
+        with self.assertRaises(B.BankUnclean) as stop:
+            self.merge([submission(1, R4, readings=[reading("b2", R4, "disagree")])])
+        self.assertEqual(
+            stop.exception.problems,
+            [
+                "claims/RHEUM/RHEUM-01b.jsonl: id b2 is also in claims/RHEUM/RHEUM-01a.jsonl: "
+                "an id is one claim's in the whole bank"
+            ],
+        )
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(B.read_bank(self.root, partial=True)[0]["claims"]), 3)
+
+    def test_a_clean_bank_is_read_as_before(self):
+        self.write(self.FILE, [claim("b1"), claim("b2")])
+        bank, order, _ = B.read_bank(self.root)
+        self.assertEqual(order, {"RHEUM-01b": ["b1", "b2"]})
+
+    def test_the_merge_writes_nothing_into_a_bank_with_a_refused_line(self):
+        before = self.snapshot()
+        with self.assertRaises(B.BankUnclean):
+            self.merge([submission(1, R4, claims=[claim("n1")])])
+        self.assertEqual(self.snapshot(), before)
+        files = {
+            n: os.path.join(self.root, n + ".json") for n in ("dump", "refused", "state", "next")
+        }
+        with open(files["dump"], "w", encoding="utf-8") as fh:
+            json.dump({"submissions": [submission(1, R4, claims=[claim("n1")])]}, fh)
+        with open(files["state"], "w", encoding="utf-8") as fh:
+            json.dump({"last": None, "merged_ids": []}, fh)
+        before = self.snapshot()
+        argv = [files["dump"], "--refusals", files["refused"], "--state", files["state"]]
+        argv += ["--state-out", files["next"], "--at", AT, "--root", self.root, "--no-resolve"]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(merge_inbox.main(argv), 1)  # the job opens no pull request
+        with open(files["refused"], encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), [])  # the job adds its own refusal to it
+        os.remove(files["refused"])
+        self.assertEqual(self.snapshot(), before)  # no bank file changed, no next state
+        summary = json.loads(printed.getvalue())
+        self.assertEqual(sorted(summary), ["error", "problems", "written"])
+        self.assertEqual(summary["written"], [])
+        self.assertTrue(summary["problems"][0].startswith(self.FILE + ":2: statement is 600"))
+
+    def test_the_demote_writes_nothing_into_a_bank_with_a_refused_line(self):
+        before = self.snapshot()
+        with self.assertRaises(B.BankUnclean):
+            demote.demote(root=self.root)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(demote.main(["--root", self.root, "--date", "2026-12-20"]), 1)
+        self.assertEqual(self.snapshot(), before)
+        summary = json.loads(printed.getvalue())
+        self.assertEqual((summary["demoted"], summary["written"]), ([], []))
+        self.assertTrue(summary["problems"][0].startswith(self.FILE + ":2: statement is 600"))
+        # the same bank without the refused line: b1 is demoted, so the guard was what stopped it
+        self.write(self.FILE, [claim("b1", standing="signed", signed="2026-12-10")])
+        self.assertEqual(demote.demote(root=self.root)["demoted"], ["b1"])
+
+
 if __name__ == "__main__":
     unittest.main()

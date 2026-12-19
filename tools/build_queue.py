@@ -78,7 +78,7 @@ def waiting(claim):
 def read_bank(root):
     """(claims, {(sub-topic, claim id): [readings]}) of the bank under `root`, as the merge and
     the demote read it (`bank.read_bank`): the claims that pass the check, and their readings."""
-    bank, _, by_sub = B.read_bank(root)
+    bank, _, by_sub = B.read_bank(root, partial=True)  # the queue writes no bank file
     readings = {}
     for sub, found in by_sub.items():
         for r in found:
