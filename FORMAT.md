@@ -105,8 +105,10 @@ A round reads a claim once, and the round that wrote a claim (its `round`) does 
 A submission is one submitter's claims (standing `checked`, no signature) and readings, sent
 through the inbox page for the nightly merge. It is refused whole when it is over 1 MB, or when
 it takes its submitter past 300 claims and readings in a day. One that is not a JSON object, or
-that the merge fails on for any reason, is refused whole too ("could not be read"), leaves
-nothing in the bank and is not read again: no submission stops the run (clinical-cme#688).
+that the merge fails on for any reason, is refused whole too, and no submission stops the run
+(clinical-cme#688). One the merge fails on ("could not be read") leaves nothing in the bank; the
+fault may be the tools' own, so it is read again like a checksum refusal (`retry`, below, a last
+refusal in the fourth run) and named in the summary's `unreadable`, which the job reports.
 
 The document on the inbox page is `{round, created, claims, readings, engine, checksum}`. A
 round sends it once the round is saved, never when it is prepared (clinical-cme#498).
@@ -168,11 +170,11 @@ reserved address. `demote.py` runs the weekly demote rule over every signed clai
 readings. Both are standard library only; `tests/test_tools.py` holds their tests.
 
 Both rewrite the files they touch from the bank as read (`tools/bank.py` `read_bank`), and so
-does the audit's `lapse`. A line the check refuses is not in what is read and would be gone
+do the audit's `lapse` and `file`. A line the check refuses is not in what is read and would be gone
 after the rewrite, with the check then passing because it is gone. So the read refuses a bank
 with any refused claims or readings line, or an id held by two claims files
 (clinical-cme#690, #689): the tool writes nothing, prints them as `problems` and exits 1
-(`lapse`: 2). Mend the file by a pull request first. Only a tool that writes nothing to the
+(`lapse` and `file`: 2). Mend the file by a pull request first. Only a tool that writes nothing to the
 bank reads in part (the audit's sample, a dry run, `build_queue.py`, `suggest_check.py`).
 
 ## The weekly audit

@@ -994,7 +994,12 @@ class OneSubmissionCannotStopTheMerge(Bank):
         self.assertClean(out)
         self.assertEqual(
             [(r["submission"], r["reason"]) for r in refusals],
-            [(bad["path"], "refused whole: could not be read (RuntimeError)")],
+            [
+                (
+                    bad["path"],
+                    "refused whole: could not be read (RuntimeError); read again next run",
+                )
+            ],
         )
         claims = self.claims()
         self.assertEqual(len(claims), 2 + 150 + 1)  # nothing of the bad one; all of the others
@@ -1004,11 +1009,67 @@ class OneSubmissionCannotStopTheMerge(Bank):
         # its 201 claims and readings do not count towards its submitter's day: 150 more fit
         self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (151, 0, 2))
         self.assertEqual(out["refused"], 1)
-        self.assertEqual(out["retry"], [])  # handled, not read again
+        # not final and not silent: read again next run, and named for the job's report
+        self.assertEqual((out["retry"], out["unreadable"]), ([bad["path"]], [bad["path"]]))
         self.assertEqual(out["submissions"], [bad["path"], later["path"], good["path"]])
         state, ended, _ = merge_inbox.next_state({"last": None, "merged_ids": []}, out, AT)
-        self.assertIn(bad["path"], state["merged_ids"])
-        self.assertEqual((state["retry"], ended), ({}, []))
+        self.assertEqual(state["merged_ids"], [later["path"], good["path"]])
+        self.assertEqual((state["retry"], ended), ({bad["path"]: 1}, []))
+
+    def test_a_fault_of_the_tools_does_not_use_up_the_inbox(self):
+        """The reducer itself raising (a bug of ours, not a submitter's document): no submission
+        is handled, each is named, and the same documents are merged once the fault is mended."""
+        subs = [submission(n, r, claims=[claim("n%d" % n)]) for n, r in ((1, R1), (2, R2))]
+        paths = [sub["path"] for sub in subs]
+        reduce = check.claims_reduce
+
+        def broken(*args, **kw):
+            raise KeyError("a bug in the reducer")
+
+        check.claims_reduce = broken
+        try:
+            out, refusals = self.merge(subs)
+        finally:
+            check.claims_reduce = reduce
+        self.assertClean(out)
+        self.assertEqual((out["claims"], out["written"]), (0, []))
+        self.assertEqual((out["retry"], out["unreadable"]), (paths, paths))
+        self.assertEqual(
+            [r["reason"] for r in refusals],
+            ["refused whole: could not be read (KeyError); read again next run"] * 2,
+        )
+        state, ended, _ = merge_inbox.next_state({"last": None, "merged_ids": []}, out, AT)
+        self.assertEqual((state["merged_ids"], state["retry"]), ([], dict.fromkeys(paths, 1)))
+        # mended: the next run reads the same paths (they are in `retry`) and files them
+        out, refusals = self.merge(subs)
+        self.assertEqual(
+            (out["claims"], out["retry"], out["unreadable"], refusals), (2, [], [], [])
+        )
+        state, ended, _ = merge_inbox.next_state(state, out, AT)
+        self.assertEqual((state["merged_ids"], state["retry"]), (paths, {}))
+        # never mended: bounded as a checksum refusal is, handled in its RETRY_RUNS-th run
+        last = {"last": None, "merged_ids": [], "retry": {paths[0]: merge_inbox.RETRY_RUNS - 1}}
+        summary = {"submissions": paths[:1], "retry": paths[:1], "unreadable": paths[:1]}
+        state, ended, _ = merge_inbox.next_state(last, summary, AT)
+        self.assertEqual((state["merged_ids"], state["retry"], ended), (paths[:1], {}, paths[:1]))
+
+    def test_a_time_on_no_day_is_no_time_for_a_signature_the_state_or_the_run(self):
+        none = "2026-99-99T02:00:00Z"
+        out, refusals = self.merge(signatures=[signature(1, "b2", "sign", at=none)])
+        self.assertEqual(out["signed"], 0)
+        self.assertEqual(refusals[0]["reason"], "signature: at, an ISO time")
+        self.assertEqual(self.claims()["b2"]["standing"], "checked")
+        self.assertIn("last", merge_inbox.state_problem({"last": none, "merged_ids": []}))
+        self.assertIsNone(merge_inbox.state_problem({"last": AT, "merged_ids": []}))
+        dump = os.path.join(self.root, "dump.json")
+        with open(dump, "w", encoding="utf-8") as fh:
+            json.dump({"submissions": []}, fh)
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(
+            SystemExit
+        ) as stop:
+            merge_inbox.main([dump, "--at", none, "--root", self.root, "--no-resolve"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("--at", err.getvalue())
 
     def test_only_the_submission_that_raised_is_put_back(self):
         first = submission(1, R1, claims=[claim("n1")], readings=[reading("b2", R1)])
@@ -1024,7 +1085,9 @@ class OneSubmissionCannotStopTheMerge(Bank):
         self.assertEqual(sorted(self.claims()), ["b1", "b2", "n1"])
         self.assertEqual(self.lines("readings/RHEUM/RHEUM-01b.jsonl"), [reading("b2", R1)])
         self.assertEqual((out["claims"], out["readings"], out["unchecked"]), (1, 1, 1))
-        self.assertEqual(out["retry"], [slip["path"]])  # an earlier refusal stays as it was
+        # both are read again; only the one the merge raised on is `unreadable`
+        self.assertEqual(out["retry"], [slip["path"], bad["path"]])
+        self.assertEqual(out["unreadable"], [bad["path"]])
         self.assertEqual(len(refusals), 2)
 
     def test_a_lone_surrogate_in_a_path_or_an_id_does_not_stop_the_command_line(self):

@@ -323,7 +323,8 @@ def _subtopic(c):
 
 def _read_one(bank, sub, cid, reading, points):
     """(`bank` after `claims_reduce` "read" of `reading` run on the claims of sub-topic `sub`
-    alone, since an id is unique in its file only; whether it counted; the reducer's line)."""
+    alone, the one the reading names (an id is one claim's in the whole bank, clinical-cme#689,
+    which the shared read holds: bank.read_bank); whether it counted; the reducer's line)."""
     mine = [c for c in bank["claims"] if _subtopic(c) == sub]
     done = check.claims_reduce(
         {**bank, "claims": mine}, {"type": "read", "reading": reading}, points=points

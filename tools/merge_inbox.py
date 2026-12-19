@@ -40,10 +40,12 @@ nothing else of a signature document is read. Then check.py's check runs over th
 A submission is a submitter's, so nothing in one may stop the run (clinical-cme#688): a document
 of any JSON type is refused by its shape before anything reads into it, and a submission the
 merge raises on is refused whole ("could not be read", with the error's type), leaves nothing
-of itself in the bank, and the run goes on. It is handled like any refused submission (its path
-in `submissions`, so in `merged_ids`): it is not read again. A lone surrogate in a path or a
-refusal is written as its JSON escape, so the summary, the refusals and the state can always be
-written.
+of itself in the bank, and the run goes on. The fault may be the tools' own and not the
+document's, so such a refusal is not final and not silent: the path goes into `retry` as a
+checksum refusal does (read again next run, handled with a last refusal in its RETRY_RUNS-th
+run) and is named in the summary's `unreadable`, which the job reports. A lone surrogate in a
+path or a refusal is written as its JSON escape, so the summary, the refusals and the state can
+always be written.
 
 The bank is read before anything else, and a bank with a line the check refuses is not merged
 into (bank.read_bank, clinical-cme#690): the touched files would be rewritten from the lines
@@ -56,7 +58,8 @@ the dump, never the submission's own `created`), else the run's day.
 
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
-signatures handled, check problems, and `retry`: the paths refused whole for their checksum).
+signatures handled, check problems, `retry`: the paths refused whole for their checksum or as
+`unreadable`: the paths the merge raised on).
 With `--state` (a file holding the inbox page's `state/merged` data as the job read it; the
 first night is the state the owner seeds, `{"last": null, "merged_ids": []}`, never a missing
 file or document, so a state the job failed to read or save cannot shrink `merged_ids` to one
@@ -86,7 +89,7 @@ COUNTS = ("claims", "readings", "passed_over", "titled", "dropped_readings", "un
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
 MERGED_IDS_MAX = 2000  # the paths `state/merged` keeps as handled; the oldest go first
-RETRY_RUNS = 4  # runs a path refused for its checksum is read in before it is handled
+RETRY_RUNS = 4  # runs a path in `retry` (checksum, unreadable) is read in before it is handled
 
 
 def now():
@@ -154,6 +157,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "signed": 0,
         "refused": 0,
         "retry": [],
+        "unreadable": [],
     }
 
     def refuse(where, reason):
@@ -237,10 +241,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             if found:
                 reasons.append("reading of %s: %s" % (cid, "; ".join(found)))
                 continue
-            if any(x["who"] == reading["round"] for x in record["readings"]) or any(
-                r["round"] == reading["round"] and r["claim"] == cid
-                for r in new_readings + got["filed"]
-            ):
+            if any(x["who"] == reading["round"] for x in record["readings"]):
                 got["dropped_readings"] += 1  # a round's second reading of a claim
                 continue
             bank = check.claims_reduce(bank, {"type": "read", "reading": reading}, points=points)
@@ -260,8 +261,14 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         out["submissions"].append(path)
         try:
             bank, got = one(bank, sub, path)
-        except Exception as e:  # whatever a submitter's document raises
-            refuse(path, "refused whole: could not be read (%s)" % type(e).__name__)
+        except Exception as e:  # whatever a submitter's document raises, or a fault of ours
+            refuse(
+                path,
+                "refused whole: could not be read (%s); read again next run" % type(e).__name__,
+            )
+            for name in ("retry", "unreadable"):  # not handled: never final without a report
+                if path not in out[name]:
+                    out[name].append(path)
             continue
         for reason in got["why"]:
             refuse(path, reason)
@@ -345,7 +352,8 @@ def next_state(state, summary, at):
     refused for their checksum for the last time, the paths of `retry` the run did not read)
     (clinical-cme#577). `state` has passed `state_problem`.
 
-    `last` is the run's time. A path the run refused for its checksum is not handled: it stays
+    `last` is the run's time. A path the run refused for its checksum, or could not read
+    (clinical-cme#688), is not handled: it stays
     out of `merged_ids` and goes into `retry` with the count of runs that refused it, and the
     next run reads it whatever the document's `updatedAt`. So a submitter's re-post to the same
     path is merged, and so is a document the job itself copied wrongly into the dump (the page's
@@ -482,8 +490,8 @@ def main(argv=None):
             refusals.append(
                 {
                     "submission": path,
-                    "reason": "refused for its checksum in %d runs: handled, not read again"
-                    % RETRY_RUNS,
+                    "reason": "refused for its checksum, or not read, in %d runs: handled, "
+                    "not read again" % RETRY_RUNS,
                     "at": at,
                 }
             )

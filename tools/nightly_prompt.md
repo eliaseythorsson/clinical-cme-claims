@@ -84,7 +84,8 @@ are and let `tools/merge_inbox.py` decide.
     `state/merged` (`set`, `ifVersion` the version of step 2 when it existed) to
     `../next_state.json` exactly as it is, with `db_write_files` where the tool takes it, else
     `db_write`: `last` RUN_AT, `merged_ids` the old ids and every submission the run handled
-    (the last 2000), `retry` the paths refused for their checksum with the runs that refused
+    (the last 2000), `retry` the paths refused for their checksum or not read (`unreadable`)
+    with the runs that refused
     them; they stay out of `merged_ids` so that the next run reads them again, until the fourth
     refusal, after which the path is handled (its refusal says so). **If the write is refused**
     (the version changed, or the document exists): do not read it again and do not resend,
@@ -99,6 +100,8 @@ are and let `tools/merge_inbox.py` decide.
 13. Stop. Report in three lines: submissions and signatures read, merged (claims, readings,
     signatures), refused (how many; how many of them for a checksum that did not match: `retry`,
     read again next run; `retry_ended`, refused for the last time; and `retry_unread`, by
-    count) and `unchecked`
+    count), `unreadable` (submissions the merge failed on, by count and with each refusal's error
+    type: read again next run; more than one in a run, or the same type on several, points at the
+    tools, not the documents: say so) and `unchecked`
     (submissions without a checksum, from an engine that wrote none), and the pull request's
     number. No claim text.
