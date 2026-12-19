@@ -259,12 +259,13 @@ class Lapse(Base):
         self.successors({"widget/GUIDELINE-2020": NEW})
         self.assertEqual(json.loads(self.lapse()[1])["lapsed"], ["exact"])
 
-    def test_the_same_id_in_another_subtopic_is_not_lapsed_with_it(self):
+    def test_another_subtopics_claims_of_another_kind_or_guideline_are_not_lapsed_with_it(self):
+        # ids of their own: an id is one claim's in the whole bank (clinical-cme#689)
         self.write(
             "claims/RHEUM/RHEUM-01a.jsonl",
             [
-                claim("c-recommendation", "trial_result", point="RHEUM-01a"),
-                claim("c-threshold", title="Another widget guideline 2021", point="RHEUM-01a"),
+                claim("a-trial", "trial_result", point="RHEUM-01a"),
+                claim("a-other", title="Another widget guideline 2021", point="RHEUM-01a"),
             ],
         )
         self.assertEqual(self.lapse()[0], 0)
@@ -465,6 +466,26 @@ class Lapse(Base):
         script = os.path.join(ROOT, "check.py")
         self.assertEqual(subprocess.run([sys.executable, script], cwd=ROOT).returncode, 0)
 
+    def test_every_file_that_holds_the_tag_lapses_in_one_pass(self):
+        # clinical-cme#689: the transition runs once over the bank, not one sub-topic at a time
+        self.write("claims/RENAL/RENAL-02c.jsonl", [claim("renal-rec", point="RENAL-02c")])
+        code, text = self.lapse()
+        self.assertEqual(code, 0, text)
+        data = json.loads(text)
+        self.assertIn("renal-rec", data["lapsed"])
+        self.assertEqual(len(data["lapsed"]), 5)
+        self.assertEqual(
+            data["written"], ["claims/RENAL/RENAL-02c.jsonl", "claims/RHEUM/RHEUM-01b.jsonl"]
+        )
+        with open(os.path.join(self.root, "claims", "RENAL", "RENAL-02c.jsonl")) as fh:
+            self.assertEqual(json.loads(fh.read())["standing"], "lapsed")
+
+    def test_an_id_held_by_two_files_is_refused_and_nothing_lapses(self):
+        self.write("claims/RENAL/RENAL-02c.jsonl", [claim("other-rec", point="RENAL-02c")])
+        before = self.snapshot()
+        self.assertEqual(self.lapse()[0], 2)
+        self.assertEqual(self.snapshot(), before)
+
     def test_dry_run_writes_nothing(self):
         before = self.snapshot()
         code, out = self.lapse("--dry-run")
@@ -503,7 +524,7 @@ class File(Base):
         ]
         rows[5]["signed"] = "2026-12-14"
         self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
-        self.write("claims/RENAL/RENAL-02c.jsonl", [claim("c1", point="RENAL-02c")])
+        self.write("claims/RENAL/RENAL-02c.jsonl", [claim("r1", point="RENAL-02c")])
         self.incoming = os.path.join(self.root, "audit_readings.jsonl")
 
     def file(self, rows=None, *extra):
@@ -556,9 +577,10 @@ class File(Base):
         self.assertEqual(out["written"], ["readings/RHEUM/RHEUM-01b.jsonl"])
         self.assertEqual(out["corroborated"] + out["contested"], [])
 
-    def test_the_same_id_in_another_subtopic_is_another_claim(self):
-        code, out = self.file([reading("c1", point="RENAL-02c")])
+    def test_a_reading_goes_to_its_own_subtopics_files(self):
+        code, out = self.file([reading("r1", point="RENAL-02c"), reading("c1", point="RENAL-02c")])
         self.assertEqual((code, out["filed"]), (0, 1))
+        self.assertEqual([r["claim"] for r in out["refused"]], ["c1"])  # c1 is RHEUM-01b's
         self.assertEqual(self.standings()["c1"], "checked")
         self.assertEqual(len(self.filed("RENAL/RENAL-02c")), 1)
         self.assertEqual(self.filed(), [])

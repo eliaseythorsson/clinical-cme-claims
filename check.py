@@ -20,15 +20,17 @@ link in any of a claim's text; text that addresses a model; an unknown decision 
 sub-topic the blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not
 have (against decision_points.txt, cut from the default blueprint, so that the check runs
 offline); an anchor over 12 words; in a submission, a standing above checked or a signature; in a
-bank file, a claim of another sub-topic than the file's, an id twice, a file elsewhere than
-claims/<DOMAIN>/<sub-topic>.jsonl. A reading (readings/<DOMAIN>/<sub-topic>.jsonl, or a
+bank file, a claim of another sub-topic than the file's, an id twice (in one file, or in two of
+the files checked: the tools find a claim by its id alone, clinical-cme#689), a file elsewhere
+than claims/<DOMAIN>/<sub-topic>.jsonl. A reading (readings/<DOMAIN>/<sub-topic>.jsonl, or a
 submission's) must read a claim of the bank's file of its sub-topic, name its round as an
 anonymous hash, not be by the round that wrote the claim, come once a round, and say what it read
 when it disagrees. A submission over 1 MB, or one that takes its submitter past 300 claims and
 readings in a day, is refused whole. An entry of the record of points a passage pass left empty
 (empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have exactly its four fields, a
 numbered decision point of the file's sub-topic once, a date not after today (UTC), tries 1 or
-more, and sources: each tag as plain text with its file's hash (16 hex) or null. FORMAT.md says
+more, and sources: each tag as plain text with its file's hash (16 hex) or null. The whole
+bank's check (no PATH) also reads successors.json as `tools/audit.py lapse` does. FORMAT.md says
 the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
@@ -1600,6 +1602,7 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
     the bank is clean but for that."""
     points = load_points() if points is None else points
     problems, count, cache = [], 0, {}
+    held = {}  # {claim id: the claims file that holds it}, over the files checked
     if submission:
         texts = []
         for path in list(paths) + list(readings):
@@ -1652,6 +1655,14 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
         if folder == BANK_FOLDER:
             found_items, found = read_bank_file(text, points=points, point=point)
             mine, theirs = found_items, bank_readings(root, point, points)
+            # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
+            # patch a claim by its id alone (clinical-cme#689)
+            for claim in found_items:
+                if held.setdefault(claim["id"], path) != path:
+                    problems.append(
+                        "%s: id %s is also in %s: an id is one claim's in the whole bank"
+                        % (path, claim["id"], held[claim["id"]])
+                    )
         elif folder == EMPTY_FOLDER:
             found_items, found = read_empty_file(text, points=points, point=point)
         else:
@@ -1668,6 +1679,28 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             where = os.path.join(root, *bank_path(point).split("/"))
             problems.extend("%s: %s" % (where, p) for p in standing_problems(mine, theirs))
     return problems, count
+
+
+SUCCESSORS_FILE = "successors.json"  # at the bank's root: the editions the owner confirmed
+
+
+def successors_problems(root=HERE):
+    """Why the bank's successors.json would be refused by `tools/audit.py lapse` ([] when it
+    reads, or when the bank has none): the reader is tools/audit.py's own, never restated here
+    (clinical-cme#691)."""
+    path = os.path.join(root, SUCCESSORS_FILE)
+    if not os.path.isfile(path):
+        return []
+    tools = os.path.join(HERE, "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import audit  # tools/audit.py; here, not above: it imports this module
+
+    try:
+        audit.read_successors(path)
+    except ValueError as e:
+        return [str(e)]
+    return []
 
 
 def main(argv=None):
@@ -1706,6 +1739,8 @@ def main(argv=None):
         default = [os.path.join(HERE, f) for f in (BANK_FOLDER, BANK_READINGS_FOLDER, EMPTY_FOLDER)]
         paths = args.paths or [p for p in default if os.path.isdir(p)]
         problems, count = check(paths)
+        if not args.paths:
+            problems.extend(successors_problems())
     for line in problems:
         print(line)
     print("%d claims, readings and points left empty read; %d problems" % (count, len(problems)))

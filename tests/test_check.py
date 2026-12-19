@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -166,6 +167,50 @@ class TheBank(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertTrue(found[0].endswith(":2: id c1 twice in one file"), found)
         self.assertTrue(found[1].endswith(":3: point RENAL-02c in the file of RHEUM-01b"), found)
+
+    def test_an_id_held_by_two_files(self):
+        # clinical-cme#689: the tools find and patch a claim by its id alone
+        first = self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim(), claim(id="c2")])
+        second = self.write("claims/RENAL/RENAL-02c.jsonl", [claim(id="c3", point="RENAL-02c")])
+        self.assertEqual(self.run_check([os.path.join(self.root, "claims")]), ([], 3))
+        self.write("claims/RENAL/RENAL-02c.jsonl", [claim(id="c2", point="RENAL-02c")])
+        found, count = self.run_check([os.path.join(self.root, "claims")])
+        self.assertEqual(count, 3)
+        self.assertEqual(
+            found,
+            ["%s: id c2 is also in %s: an id is one claim's in the whole bank" % (first, second)],
+        )
+
+    def test_the_whole_banks_check_reads_the_successors_file(self):
+        # clinical-cme#691: what `audit.py lapse` would refuse, the check refuses
+        path = os.path.join(self.root, "successors.json")
+        self.assertEqual(check.successors_problems(self.root), [])  # a bank without one
+        for text, says in (
+            ("[]", None),
+            ('[{"tag": "Widget guideline 2020", "successor": "Widget guideline 2024"}]', None),
+            ("{}", "is not a list"),
+            ('[{"tag": "Widget guideline 2020"}]', "entry 1"),
+            ('[{"tag": "A b 2020", "successor": "a  B 2020"}]', "its own successor"),
+        ):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            found = check.successors_problems(self.root)
+            if says is None:
+                self.assertEqual(found, [], text)
+            else:
+                self.assertEqual(len(found), 1, text)
+                self.assertIn(says, found[0])
+                self.assertIn(path, found[0])
+
+    def test_the_command_line_reads_the_successors_file_with_the_whole_bank_only(self):
+        one = check.bank_files([os.path.join(check.HERE, "claims")])[0]
+        said = ["successors.json is not a list"]
+        patched = mock.patch.object(check, "successors_problems", return_value=said)
+        with patched, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.main([one]), 0)  # one file is not the whole bank
+            self.assertNotIn(said[0], out.getvalue())
+            self.assertEqual(check.main([]), 1)
+        self.assertIn(said[0] + "\n", out.getvalue())
 
     def test_a_submission_may_hold_any_points_but_enters_as_checked(self):
         path = self.write("anywhere.jsonl", [claim(), claim(id="c2", point="RENAL-02c")])

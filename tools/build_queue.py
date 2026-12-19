@@ -28,10 +28,13 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
-import check  # noqa: E402 -- check.py sits at the repository's root, above tools/
+import bank as B  # noqa: E402 -- tools/bank.py, beside this file
+from bank import check  # noqa: E402
+
+ROOT = B.ROOT
 
 QUEUE_FIELDS = (
     "id",
@@ -73,30 +76,14 @@ def waiting(claim):
 
 
 def read_bank(root):
-    """(claims, {(sub-topic, claim id): [readings]}) of the bank under `root`: the claims that
-    pass the check, and their readings."""
-    claims, readings = [], {}
-    for folder, by in ((check.BANK_FOLDER, "claims"), (check.BANK_READINGS_FOLDER, "readings")):
-        base = os.path.join(root, folder)
-        if not os.path.isdir(base):
-            continue
-        for domain in sorted(os.listdir(base)):
-            sub = os.path.join(base, domain)
-            if not os.path.isdir(sub):
-                continue
-            for name in sorted(os.listdir(sub)):
-                if not name.endswith(".jsonl"):
-                    continue
-                point = name[: -len(".jsonl")]
-                with open(os.path.join(sub, name), encoding="utf-8") as fh:
-                    text = fh.read()
-                if by == "claims":
-                    claims.extend(check.read_bank_file(text, point=point)[0])
-                else:
-                    for r in check.read_readings_file(text, point=point)[0]:
-                        key = (check.claim_subtopic(r["point"]), r["claim"])
-                        readings.setdefault(key, []).append(r)
-    return claims, readings
+    """(claims, {(sub-topic, claim id): [readings]}) of the bank under `root`, as the merge and
+    the demote read it (`bank.read_bank`): the claims that pass the check, and their readings."""
+    bank, _, by_sub = B.read_bank(root)
+    readings = {}
+    for sub, found in by_sub.items():
+        for r in found:
+            readings.setdefault((sub, r["claim"]), []).append(r)
+    return bank["claims"], readings
 
 
 def entry(claim, why, readings, used):

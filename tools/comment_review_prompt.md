@@ -54,6 +54,7 @@ if it is missing or cannot be read, say so in one line and treat it as not reach
 
    ```python
    import json, re, sqlite3, sys
+
    db, tag, page = sys.argv[1], sys.argv[2], int(sys.argv[3])
    key = lambda t: " ".join(re.sub(r"[^\w]+", " ", str(t or "").casefold()).split())
    con = sqlite3.connect(db)
