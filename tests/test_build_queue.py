@@ -115,6 +115,8 @@ class Queue(unittest.TestCase):
         self.assertEqual(q["ranked_by"], "readings")
         dem = next(e for e in q["claims"] if e["id"] == "dem")
         self.assertTrue(dem["demoted"])
+        # clinical-cme#691: demoted is contested and once signed, nothing else
+        self.assertEqual([e["id"] for e in q["claims"] if e["demoted"]], ["dem"])
         self.assertEqual(dem["domain"], "RHEUM")
 
     def test_a_dose_from_1900_to_2099_waits_and_an_editions_year_does_not(self):
@@ -321,6 +323,26 @@ class Queue(unittest.TestCase):
         self.assertNotIn(ROUND_A, json.dumps(q))
         self.assertNotIn("comments", b)
         self.assertNotIn("round", json.dumps(q["claims"]))
+
+    def test_on_a_tie_contested_comes_before_the_rest(self):
+        # clinical-cme#691: before a dose, which comes before a threshold, then by point and id
+        self.bank(
+            [
+                claim("t", kind="threshold"),
+                claim("d", kind="dose"),
+                claim("z", standing="contested"),
+                claim("y", standing="contested", signed="2026-12-01"),
+                claim("r", tier=3),
+            ]
+        )
+        q = signing_queue.build(self.root)
+        self.assertEqual([e["id"] for e in q["claims"]], ["y", "z", "d", "t", "r"])
+
+    def test_the_bank_is_read_as_the_merge_reads_it(self):
+        # clinical-cme#691: one reader (tools/bank.py), with the blueprint's points
+        self.bank([claim("a", kind="dose"), claim("b", kind="dose", point="RHEUM-01b#99")])
+        q = signing_queue.build(self.root)
+        self.assertEqual([e["id"] for e in q["claims"]], ["a"])
 
     def test_a_usage_file_ranks_by_rounds_citing(self):
         self.bank(

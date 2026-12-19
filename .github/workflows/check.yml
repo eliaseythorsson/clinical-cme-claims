@@ -3,7 +3,22 @@ on:
   pull_request:
   push:
     branches: [main]
+# the jobs read the repository and write nothing; actions are pinned by commit, since a pull
+# request here may merge itself once they pass (clinical-cme#691)
+permissions:
+  contents: read
 jobs:
+  # ruff, the linter and formatter (settings in pyproject.toml), pinned as in clinical-cme: a new
+  # ruff must not fail a pull request that did not touch the code it flags
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          enable-cache: false
+      - run: uvx ruff@0.16.9 check --output-format=github .
+      - run: uvx ruff@0.16.9 format --check --diff .
   # every bank file by check.py, and check.py's own tests, on the oldest Python it promises and a
   # new one (uv, not setup-python: the runner image has no Python 3.8 for setup-python)
   check:
@@ -13,8 +28,8 @@ jobs:
       matrix:
         python-version: ["3.12", "3.8"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
@@ -27,12 +42,12 @@ jobs:
   parity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: eliaseythorsson/clinical-cme
           path: clinical-cme
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - run: python -m unittest tests.test_parity -v

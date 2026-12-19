@@ -144,6 +144,49 @@ class Submissions(Bank):
         out, refusals = self.merge([sub])
         self.assertEqual((out["claims"], out["passed_over"], out["dropped_readings"]), (0, 1, 2))
 
+    def test_two_rounds_read_one_claim_and_one_round_two_claims_in_one_run(self):
+        # clinical-cme#691: only the same round's reading of the same claim is a second reading
+        out, refusals = self.merge(
+            [
+                submission(1, R1, readings=[reading("b1", R1), reading("b2", R1)]),
+                submission(2, R2, readings=[reading("b1", R2)]),
+            ]
+        )
+        self.assertEqual(refusals, [])
+        self.assertEqual((out["readings"], out["dropped_readings"]), (3, 0))
+        self.assertEqual(len(self.lines("readings/RHEUM/RHEUM-01b.jsonl")), 3)
+
+    def test_a_claim_takes_its_submissions_round_whatever_its_line_says(self):
+        out, refusals = self.merge(
+            [
+                submission(1, R1, claims=[claim("n1", round=R2)]),
+                submission(2, None, claims=[claim("n2", round=R3)]),
+            ]
+        )
+        self.assertEqual((out["claims"], refusals), (2, []))
+        self.assertEqual(self.claims()["n1"]["round"], R1)
+        self.assertEqual(self.claims()["n2"]["round"], R3)  # no round to the submission: its own
+
+    def test_only_a_submissions_path_is_one(self):
+        subs = [
+            dict(submission(n, R1, claims=[claim("p%d" % n)]), path=path)
+            for n, path in enumerate(
+                (
+                    "outbox/u_anna/submissions/s1",
+                    "inbox/u_anna/signatures/s2",
+                    "inbox/u_anna/submissions",
+                    "inbox/u_anna/submissions/s4/more",
+                    "inbox/u_anna/submissions/s5",
+                )
+            )
+        ]
+        out, refusals = self.merge(subs)
+        self.assertEqual(out["claims"], 1)
+        self.assertEqual(list(self.claims()), ["b1", "b2", "p4"])
+        self.assertEqual(
+            [r["reason"] for r in refusals], ["refused whole: not a submission's path"] * 4
+        )
+
     def test_a_disagreeing_reading_contests_a_claim_and_the_writer_cannot_read_its_own(self):
         out, refusals = self.merge(
             [
@@ -216,6 +259,31 @@ class Submissions(Bank):
         self.assertIn("https", B.host_problems("url", "http://example.org/", resolver)[0])
         loop = B.host_problems("url", "https://a.example.net/", lambda h: ["::ffff:127.0.0.1"])
         self.assertTrue(loop)
+
+    def test_an_ipv6_address_that_carries_an_ipv4_address_is_read_as_that_address(self):
+        # clinical-cme#691: NAT64, IPv4-mapped, 6to4 and Teredo, private (10.1.2.3) and public
+        def found(address):
+            return B.host_problems("url", "https://a.example.net/", lambda h: [address])
+
+        for private in (
+            "64:ff9b::a01:203",
+            "::ffff:10.1.2.3",
+            "2002:a01:203::1",
+            "2001:0:5db8:d822::f5fe:fdfc",
+        ):
+            self.assertEqual(len(found(private)), 1, private)
+            self.assertIn("address (10.1.2.3)", found(private)[0], private)
+        for public in (
+            "64:ff9b::5db8:d822",
+            "::ffff:93.184.216.34",
+            "2002:5db8:d822::1",
+            "2001:0:5db8:d822::a247:27dd",
+            "2606:2800:220:1:248:1893:25c8:1946",
+        ):
+            self.assertEqual(found(public), [], public)
+        self.assertIn("(fe80::1)", found("fe80::1%eth0")[0])
+
+    def test_the_merge_refuses_a_claim_whose_host_does_not_resolve(self):
         out, refusals = self.merge(
             [submission(1, R1, claims=[claim("n1", fulltext_url="https://gone.example.com/x")])]
         )
@@ -264,6 +332,18 @@ class Titles(Bank):
         )
         self.assertEqual(out["titled"], 0)
         self.assertTrue(all(titles[k].startswith("2023 ESC") for k in ("n0", "n1", "n2")))
+
+    def test_a_claim_without_a_title_gives_none_and_a_title_that_matches_is_left(self):
+        # clinical-cme#691
+        url = "https://doi.org/10.1000/widget.1"
+        key = B.document_key(url)
+        held = {"claims": [{"url": url, "source": {}}, {"url": url, "source": {"title": "A b"}}]}
+        self.assertEqual(B.bank_titles(held), {key: "A b"})
+        self.assertEqual(B.bank_titles({"claims": [{"url": url, "source": {}}]}), {})
+        mine = {"url": url, "source": {"title": "a  B"}}
+        self.assertIsNone(B.bank_title({key: "A b"}, mine))  # the same title, as titles compare
+        self.assertIsNone(B.bank_title({}, mine))
+        self.assertEqual(B.bank_title({key: "A c"}, mine), "A c")
 
     def test_document_key(self):
         key = B.document_key
@@ -698,7 +778,7 @@ class Demote(Bank):
             self.lines("readings/RHEUM/RHEUM-01b.jsonl")
             + [reading("b1", R4, "disagree", date="2026-12-13")],
         )
-        out = demote.demote(root=self.root, date="2026-12-20")
+        out = demote.demote(root=self.root)
         self.assertEqual(out["demoted"], ["b1"])
         self.assertEqual(out["problems"], [])
         b1 = self.claims()["b1"]
@@ -784,6 +864,8 @@ class Demote(Bank):
             merge_inbox.main([path, "--state-out", next_file, "--root", self.root])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(demote.main(["--root", self.root]), 0)
+            # a date is still taken, and read by nothing (clinical-cme#691)
+            self.assertEqual(demote.main(["--root", self.root, "--date", "2026-12-20"]), 0)
         self.assertTrue(check.load_points())
 
 

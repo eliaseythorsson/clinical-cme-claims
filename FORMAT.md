@@ -25,7 +25,7 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 
 | Field | What it holds |
 |---|---|
-| `id` | Letters, digits, `.`, `_` or `-`, at most 64; once in its file |
+| `id` | Letters, digits, `.`, `_` or `-`, at most 64; one claim's in the whole bank (the tools find a claim by its id alone) |
 | `point` | The sub-topic id, such as `RHEUM-01b`, or one of its numbered decision points, such as `RHEUM-01b#2` |
 | `statement` | One fact in our own words: plain text, at most 500 characters |
 | `kind` | `recommendation`, `dose`, `threshold`, `test_accuracy`, `trial_result`, `mechanism` or `epidemiology` |
@@ -147,7 +147,7 @@ The owner's scheduled tasks run them (`tools/nightly_prompt.md`, `tools/weekly_p
 ending in one pull request merged when the checks pass:
 
     python3 tools/merge_inbox.py DUMP.json --refusals REFUSALS.json
-    python3 tools/demote.py --date YYYY-MM-DD
+    python3 tools/demote.py
 
 `merge_inbox.py` files the inbox's new submissions (claims with standing `checked` and their
 submission's `round`; readings, a round's second reading of a claim dropped) and the signing
@@ -237,8 +237,9 @@ It refuses a missing source or url, a url that is not https or names a private a
 statement over 500 characters, markup or a link, text that addresses a model, an unknown
 sub-topic or a decision point number the sub-topic does not have, an anchor over 12 words, a
 reading of no claim of its sub-topic, by the round that wrote the claim or twice from one round,
+an id held by two claims (in one file or in two),
 and in a submission a standing above `checked`, a signature, more than 1 MB or more than 300 a
 submitter a day. In `empty/` it refuses an entry without exactly its four fields, a point that
 is not a numbered decision point of the file's sub-topic or comes twice, a date that is not
 YYYY-MM-DD or is after today (UTC: it would hold the point with nothing to stop it), `tries` under 1, and a source that is not plain text or whose hash is not 16 hex
-digits or null. The workflow runs it, with its tests, on every pull request.
+digits or null. Over the whole bank it also reads `successors.json` as `tools/audit.py lapse` does. The workflow runs it, with its tests, on every pull request.
