@@ -1,7 +1,7 @@
 # The sub-topics of clinical-cme's default blueprint, one a line: its id (a topic's
 # own where it has none) and how many numbered decision points it has, so that a
 # claim's point RHEUM-01b#2 can be checked. Cut from
-# eliaseythorsson/clinical-cme at 68bbae811781, plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json, by
+# eliaseythorsson/clinical-cme at 9fa95bf5ef7871e210b8b0822e39e68afd1be25d, plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json, by
 #   python3 check.py --cut-points <clinical-cme>/plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json --commit <sha>
 # Refresh it the same way when the blueprint's sub-topics or points change.
 CARD-01a 3
@@ -155,7 +155,7 @@ GI-11b 4
 GI-12a 2
 GI-12b 3
 HEME-01a 3
-HEME-01b 3
+HEME-01b 2
 HEME-01c 3
 HEME-02a 3
 HEME-02b 4
@@ -248,7 +248,7 @@ NEURO-07b 3
 NEURO-07c 2
 PERIOP-01a 4
 PERIOP-01b 3
-PERIOP-01c 4
+PERIOP-01c 5
 PERIOP-02a 3
 PERIOP-02b 3
 PERIOP-03a 3
