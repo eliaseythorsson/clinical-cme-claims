@@ -239,7 +239,7 @@ CLAIM_FIGURE_SHARE = (
     r"(?:patients|people|persons|cases|those|adults|children|women|men|tests|episodes|procedures"
     r"|participants|screened)"
 )
-# What claim_figures takes out, in this order. The first two are parts of a name and leave a
+# What claim_figures takes out, in this order (then CLAIM_WINDOW). The first two are parts of a name and leave a
 # space, so that a unit still follows its number; from the third on a break is left instead, so
 # that what stood on either side of what was taken out stays apart (`12 WS 2023 adults` is no
 # count of adults, `step WS 2023 30` no step 30).
@@ -258,6 +258,64 @@ CLAIM_FACTOR_AFTER = (
 CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
 CLAIM_LABEL_PARTS = r"(?:[.,/-]\d{1,2})*"  # 3.2.1, 1-2; not 2,500 or 1/2000
 CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
+# A number that only names the window of a collection or a recording (#740), in a closed list
+# of test names (CLAIM_WINDOW_NAME): `24-hour urine [collection]`, `24 h urinary calcium`,
+# `24-hour ambulatory blood pressure monitoring`, `48-hour Holter`, `24-hour ABPM`, `24-hour
+# ECG`, `24-hour pH(-impedance) monitoring`, `3-day food diary`, `24-hour dietary recall`. The
+# window is part of the test's name, so it is no figure; a number beside it is (`24-hour urine
+# protein under 300`, `a 24-hour urine 2 weeks after`). It is a gate, so it errs toward a
+# figure: only hours and days; only straight before the name, with no word between; never
+# after a word of CLAIM_WINDOW_BEFORE (`for 3-day urinary`, `within 24 h urine`, `after 2 h pH
+# monitoring`, `at 6 h ECG`); `urinary` only before excretion, volume, collection or an
+# analyte of CLAIM_WINDOW_ANALYTE (`7 d urinary tract infection`, `24 h urinary alkalinisation`
+# are figures), `urine` only at a phrase's end or before a sample word or an analyte (`48 h urine
+# culture` is a figure), `ambulatory` and `pH` only as part of a test's name (`within 48 h
+# ambulatory`, `2 d ambulatory care` are figures), and `collection` only after `urine`. Each run
+# of white space counts as one space. A treatment's length (`a 7-day course`, `for 7 days`), a deadline (`within 24
+# hours`, `the 72-hour window`), an interval (`at 24-hour intervals`), a time of watching
+# (`monitor for 24-hour`) and an outcome's horizon (`30-day mortality`, `10-year risk`) stay
+# figures. A target stated only against the normal or reference range holds no number and
+# needs no signature unless its kind gates it (owner, #740).
+CLAIM_WINDOW_UNIT = r"(?:hours?|hrs?|h|days?|d)"
+CLAIM_WINDOW_BEFORE = (
+    "for",
+    "within",
+    "after",
+    "over",
+    "beyond",
+    "by",
+    "in",
+    "every",
+    "each",
+    "per",
+    "than",
+    "up to",
+    "at least",
+    "past",
+    "under",
+    "at",
+    "until",
+    "of",
+    "first",
+)
+CLAIM_WINDOW_ANALYTE = (
+    r"(?:calcium|sodium|potassium|protein|albumin|oxalate|citrate|urate|uric\s+acid|creatinine"
+    r"|cortisol|metanephrines?|catecholamines?|magnesium|phosphate|chloride|glucose)"
+)
+CLAIM_WINDOW_RECORDING = r"(?:monitoring|recordings?|stud(?:y|ies)|testing)"
+CLAIM_WINDOW_NAME = (
+    r"(?:urine(?=\s*(?:[.,;:)]|\Z)|\s+(?:collections?|samples?|specimens?|volume|"
+    + CLAIM_WINDOW_ANALYTE
+    + r")\b)"
+    r"|urinary\s+(?:excretion|volume|collections?|" + CLAIM_WINDOW_ANALYTE + r")"
+    r"|ambulatory\s+(?:blood\s+pressure|BP|ECGs?|EKGs?|pH|impedance|monitoring|recordings?)"
+    r"|Holter|ABPM|ECGs?|EKGs?"
+    r"|pH(?:[\s-]+impedance)?\s+"
+    + CLAIM_WINDOW_RECORDING
+    + r"|impedance\s+"
+    + CLAIM_WINDOW_RECORDING
+    + r"|(?:food|symptom|bladder)\s+diar(?:y|ies)|(?:dietary|food)\s+recalls?)"
+)
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(  # 4AT, 1D, 18F; not 2k, 10K, 3x, nor a unit against its number: 450ms, 2M
@@ -310,6 +368,17 @@ CLAIM_NOT_FIGURE = [
         re.I,
     ),
 ]
+# a collection's or a recording's window, '24-hour urine', '48-hour Holter' (#740): taken out
+# after CLAIM_NOT_FIGURE, from the statement with each run of white space made one space
+CLAIM_WINDOW = re.compile(
+    "".join(r"(?<!\b%s\s)" % w.replace(" ", r"\s") for w in CLAIM_WINDOW_BEFORE)
+    + r"\b\d+\s?-?\s?"
+    + CLAIM_WINDOW_UNIT
+    + r"\b(?:\s*-\s*|\s+)"
+    + CLAIM_WINDOW_NAME
+    + r"\b",
+    re.I,
+)
 CLAIM_WORD_NUM = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty"
@@ -394,6 +463,7 @@ def claim_figures(statement, year=None):
             s = rx.sub(lambda m, first=i == CLAIM_YEAR_PATTERNS[0]: a_year(m, first), s)
         else:
             s = rx.sub(left, s)
+    s = CLAIM_WINDOW.sub(" ; ", re.sub(r"\s+", " ", s))
     spelled = CLAIM_SPELLED_FIGURE.findall(statement or "")
     fractions = re.findall(CLAIM_FIGURE_FRACTION, s)
     return len(re.findall(CLAIM_FIGURE_NUM, s)) + len(fractions) + len(spelled) + len(other)
