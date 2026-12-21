@@ -389,6 +389,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         points=points,
         root=root,
     )
+    problems += C.read(root, points)[2]  # the candidates as written: never a line out of form
     written = aside["written"] + [p for p in written if p not in aside["written"]]
     out.update(written=written, problems=problems, refused=len(refusals))
     return out, refusals

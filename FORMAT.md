@@ -159,8 +159,9 @@ when the document holds them (`findings`, `disputed`), so a document without the
 old sum. The merge keeps them in `candidates/`, which no round and no check of the bank reads:
 
 - `candidates/findings.jsonl`: the examiner's **live findings**, facts read on a page while
-  grading, in its own words. A finding has a claim's fields without `standing`, `origin` and
-  `checked`, plus `date` (the day it was read); its id starts `exm-`; the merge sets its `round`
+  grading, in its own words. A finding has a claim's fields without `standing`, `origin`,
+  `checked` and `anchor`, plus `date` (the day it was read): no words of a page travel with it
+  (a library's are private, clinical-cme#406), and one that carries an anchor is refused; its id starts `exm-`; the merge sets its `round`
   to the submission's (`claim_finding_problems` in the engine module). Its `point` may be a
   sub-topic alone: no decision point fits, which the weekly report lists for the owner. Nothing
   is keyed, taught or carded from a finding while it waits.
@@ -176,11 +177,13 @@ The weekly task (`tools/candidates.py`): `list --out FILE` gives the reader the 
 first, as contested ones are read first, then the findings; the reader reads every finding (no
 sample: they are few) and each disputed claim against its page. Its readings of disputed claims
 go into the audit's readings file (`audit.py file`); its verdicts on the findings
-(`{"id", "verdict": "pass" | "fail"}`, one a line) go to `file --verdicts FILE --date D`, which
-files a finding that passes as a claim, standing `checked` on that day (the reader is the
-separate checker the examiner's finding lacked), its round kept, and drops one that fails. A
-disputed entry leaves the file once its claim has a reading of another round dated on or after
-the entry's.
+(`{"id", "verdict": "pass" | "fail", "anchor"}`, one a line) go to `file --verdicts FILE --date
+D --audit-round R`, which files a finding that passes as a claim, standing `checked` on that day
+(the reader is the separate checker the examiner's finding lacked), its round kept, with the
+reader's `anchor` from the page it read (origin `round`), or with none and origin `library` when
+the page is a library document; one that fails is dropped. A disputed entry leaves the file
+once its claim is read again on or after the entry's date by the audit (`R`), by another round's
+disagreeing reading, or by a signature: an ordinary round's agreeing reading leaves it waiting.
 
 ## The nightly merge and the weekly demote
 

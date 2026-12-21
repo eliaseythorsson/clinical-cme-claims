@@ -31,7 +31,6 @@ def finding(n, point="RHEUM-01b", **fields):
         "source": {"title": "A widget guideline", "body": "A widget society", "year": 2025},
         "url": "https://example.org/f%d" % n,
         "locator": "Section 3",
-        "anchor": "oil the widget first",
         "date": "2026-12-14",
     }
     out.update(fields)
@@ -81,6 +80,14 @@ class Merge(Bank):
         out, _ = self.merge([sub])
         self.assertEqual((out["findings"], out["disputed"]), (0, 0))
         self.assertEqual(len(self.lines(C.FINDINGS)), 1)
+
+    def test_a_finding_carrying_an_anchor_is_refused(self):
+        # words of a page reach the public bank only through the weekly reader (#406)
+        sub = close_sub(1, R1, findings=[finding(1, anchor="oil the widget first")])
+        out, refusals = self.merge([sub])
+        self.assertEqual(out["findings"], 0)
+        self.assertEqual(self.lines(C.FINDINGS), [])
+        self.assertTrue(any("anchor" in r["reason"] for r in refusals))
 
     def test_a_finding_whose_host_is_private_is_refused(self):
         sub = close_sub(1, R1, findings=[finding(1, url="https://intranet-mirror.example.com/x")])
@@ -146,12 +153,12 @@ class Weekly(Bank):
         verdicts = "\n".join(
             json.dumps(v)
             for v in (
-                {"id": "exm-%016x" % 1, "verdict": "pass"},
+                {"id": "exm-%016x" % 1, "verdict": "pass", "anchor": "oil the widget first"},
                 {"id": "exm-%016x" % 2, "verdict": "fail"},
                 {"id": "exm-%016x" % 9, "verdict": "pass"},  # no such finding
             )
         )
-        out = C.file_verdicts(self.root, verdicts, "2026-12-21")
+        out = C.file_verdicts(self.root, verdicts, "2026-12-21", audit_round="a" * 16)
         self.assertEqual(out["problems"], [])
         self.assertEqual(out["filed"], ["exm-%016x" % 1])
         self.assertEqual(out["failed"], ["exm-%016x" % 2])
@@ -162,9 +169,56 @@ class Weekly(Bank):
         self.assertEqual(
             (filed["standing"], filed["checked"], filed["round"]), ("checked", "2026-12-21", R1)
         )
+        self.assertEqual((filed["origin"], filed["anchor"]), ("round", "oil the widget first"))
         self.assertEqual([f["id"] for f in self.lines(C.FINDINGS)], ["exm-%016x" % 3])
         self.assertEqual([d["claim"] for d in self.lines(C.DISPUTED)], ["b1"])
         self.assertEqual(check.claim_problems(filed, points=check.load_points()), [])
+
+    def test_a_pass_without_an_anchor_is_filed_as_a_library_claim(self):
+        self.held()
+        out = C.file_verdicts(
+            self.root, json.dumps({"id": "exm-%016x" % 3, "verdict": "pass"}), "2026-12-21"
+        )
+        self.assertEqual(out["filed"], ["exm-%016x" % 3])
+        filed = self.claims()["exm-%016x" % 3]
+        self.assertEqual(filed["origin"], "library")
+        self.assertNotIn("anchor", filed)
+
+    def corroborate(self, readings, standing="corroborated"):
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", readings)
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [dict(c, standing=standing) for c in self.lines("claims/RHEUM/RHEUM-01b.jsonl")],
+        )
+
+    def test_an_ordinary_rounds_agreeing_reading_leaves_the_dispute_for_the_weekly_reread(self):
+        self.held()
+        self.corroborate([reading("b2", "c" * 16, date="2026-12-20")])
+        out = C.file_verdicts(self.root, "", "2026-12-21", audit_round="a" * 16)
+        self.assertEqual(out["disputed_read"], [])
+        self.assertEqual([d["claim"] for d in self.lines(C.DISPUTED)], ["b2", "b1"])
+        out = C.file_verdicts(self.root, "", "2026-12-21")  # no audit named: the same
+        self.assertEqual(out["disputed_read"], [])
+
+    def test_a_disagreeing_reading_settles_the_dispute(self):
+        self.held()
+        self.corroborate(
+            [reading("b2", "c" * 16, verdict="disagree", date="2026-12-20")], "contested"
+        )
+        out = C.file_verdicts(self.root, "", "2026-12-21")
+        self.assertEqual(out["disputed_read"], ["b2"])
+
+    def test_a_signature_after_the_dispute_settles_it(self):
+        self.held()
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [
+                dict(c, standing="signed", signed="2026-12-20") if c["id"] == "b2" else c
+                for c in self.lines("claims/RHEUM/RHEUM-01b.jsonl")
+            ],
+        )
+        out = C.file_verdicts(self.root, "", "2026-12-21")
+        self.assertEqual(out["disputed_read"], ["b2"])
 
     def test_a_dry_run_writes_nothing(self):
         self.held()

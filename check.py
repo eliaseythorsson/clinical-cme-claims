@@ -932,9 +932,12 @@ def bank_submission_problems(size, count, today=0):
 # (clinical-cme#713) and the claims a learner's dispute put in doubt (#719). Neither enters the
 # bank's claims: the bank keeps them as candidates until its weekly task has read each against
 # its page. A finding is a fact the examiner read on a page while grading, in its own words: a
-# claim's fields without a standing, an origin or a checked date, with the date it was read; its
-# id starts CLAIM_FINDING_PREFIX. A disputed entry names a bank claim and how the dispute on the
-# point it rests on was settled, never a word of the debate.
+# claim's fields without a standing, an origin, a checked date or an anchor, with the date it was
+# read; its id starts CLAIM_FINDING_PREFIX. It never carries an anchor: words of a page would
+# reach the public bank before anyone checked whose they are (a library's are private, #406); the
+# weekly reader gives one from the page it read when it files the finding. A disputed entry
+# names a bank claim and how the dispute on the point it rests on was settled, never a word of
+# the debate.
 
 CLAIM_FINDING_PREFIX = "exm-"
 CLAIM_FINDING_FIELDS = (
@@ -946,7 +949,6 @@ CLAIM_FINDING_FIELDS = (
     "source",
     "url",
     "locator",
-    "anchor",
     "date",
 )
 CLAIM_FINDING_OPTIONAL = ("round", "fulltext_url")
@@ -977,12 +979,17 @@ def claim_finding_problems(finding, points=None):
     return claim_problems(claim_from_finding(finding), points=points, submission=True)
 
 
-def claim_from_finding(finding, checked=None):
+def claim_from_finding(finding, checked=None, anchor=None):
     """The claim a finding becomes once a checker has read it against its page: its fields, with
-    standing checked, origin round and `checked` the day of that check (default: the day it was
-    read)."""
-    claim = {k: v for k, v in finding.items() if k != "date"}
-    claim.update(standing="checked", origin="round", checked=checked or finding.get("date"))
+    standing checked and `checked` the day of that check (default: the day it was read). With
+    `anchor` (a few words the checker took from the page) its origin is round; without, library
+    and no anchor (a source whose wording stays private, #406)."""
+    claim = {k: v for k, v in finding.items() if k not in ("date", "anchor")}
+    claim.update(standing="checked", checked=checked or finding.get("date"))
+    if anchor is None:
+        claim["origin"] = "library"
+    else:
+        claim.update(origin="round", anchor=anchor)
     return claim
 
 

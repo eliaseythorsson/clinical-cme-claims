@@ -19,17 +19,22 @@ Two files, written by the nightly merge (`merge_inbox.py`) and read by nothing a
 
 `list` writes FILE for the weekly reader, the disputed claims first, as contested ones are read
 first (`{"disputed": [{id, point, kind, source, url, locator, outcome}], "findings": [{id,
-point, statement, kind, tier, source, url, locator, anchor}]}`) and prints the counts and the
+point, statement, kind, tier, source, url, locator}]}`) and prints the counts and the
 ids. A disputed claim is read like any audit claim: its reading goes into the audit's readings
 file and `audit.py file` counts it.
 
 `file --verdicts FILE` files the reader's verdicts on the findings, one a line, `{"id":
-"exm-…", "verdict": "pass" | "fail"}`: a finding that passes becomes a bank claim, standing
-checked on `--date` (the format's `submit`, as a submission's claim: the reader is the checker
-the examiner's finding never had), its round kept so that round never reads it; one that fails
-is dropped. Either way it leaves the file; a finding without a verdict stays. It also takes out
-of `candidates/disputed.jsonl` each claim that has a reading in the bank dated on or after the
-entry's own date, from another round (it was read again), and each claim no longer in the bank.
+"exm-…", "verdict": "pass" | "fail", "anchor": …}`: a finding that passes becomes a bank claim,
+standing checked on `--date` (the format's `submit`, as a submission's claim: the reader is the
+checker the examiner's finding never had), its round kept so that round never reads it; one that
+fails is dropped. A finding carries no anchor (words of a page reach the bank only once read
+here): a pass gives `anchor`, a few words of the page the reader read, and is filed origin round;
+a pass without one (a library document, whose wording stays private) is filed origin library,
+no anchor. Either way it leaves the file; a finding without a verdict stays. It also takes out of
+`candidates/disputed.jsonl` each claim no longer in the bank, and each claim read again on or
+after the entry's own date: by this audit (`--audit-round R`, the round of the audit's
+readings), by a reading of any other round that disagrees, or by a signature. An ordinary round's
+agreeing reading does not take it out: the weekly re-read is what the entry waits for.
 It prints `filed`, `failed`, `no_point` (filed with a sub-topic and no decision point: the
 owner's list, a blueprint gap), `refused` (id and why: not a finding of the file, a claim
 already in the bank, out of the format), `disputed_read`, `written`, `problems` (the check after
@@ -133,7 +138,9 @@ def listing(root=B.ROOT, points=None):
     return out, problems
 
 
-def file_verdicts(root=B.ROOT, verdicts="", date=None, dry_run=False, points=None):
+def file_verdicts(
+    root=B.ROOT, verdicts="", date=None, dry_run=False, points=None, audit_round=None
+):
     """File the verdicts (the lines of FILE, as text). Returns the report (the module's text).
     ValueError, and nothing written, when the bank or the candidates do not read clean."""
     points = check.load_points() if points is None else points
@@ -160,13 +167,17 @@ def file_verdicts(root=B.ROOT, verdicts="", date=None, dry_run=False, points=Non
                 {"line": n, "id": fid, "why": "not a finding of the file, or no pass or fail"}
             )
             continue
+        anchor = v.get("anchor")
+        if anchor is not None and not (isinstance(anchor, str) and anchor.strip()):
+            out["refused"].append({"line": n, "id": fid, "why": "anchor: a few words, as text"})
+            continue
         if fid in done:
             continue
         done.add(fid)
         if v["verdict"] == "fail":
             out["failed"].append(fid)
             continue
-        claim = check.claim_from_finding(by_id[fid], checked=date)
+        claim = check.claim_from_finding(by_id[fid], checked=date, anchor=anchor)
         if B.find(bank, fid) is not None:
             out["refused"].append({"line": n, "id": fid, "why": "already a claim of the bank"})
             continue
@@ -196,8 +207,10 @@ def file_verdicts(root=B.ROOT, verdicts="", date=None, dry_run=False, points=Non
             if r.get("claim") == d["claim"]
             and r.get("round") != d["round"]
             and str(r.get("date")) >= d["date"]
+            and (r.get("verdict") == "disagree" or (audit_round and r.get("round") == audit_round))
         ]
-        if again:
+        signed = str(record.get("signed") or "") >= d["date"]
+        if again or signed:
             out["disputed_read"].append(d["claim"])
         else:
             kept_d.append(d)
@@ -228,6 +241,7 @@ def main(argv=None):
     fil = sub.add_parser("file", help="file the reader's verdicts on the findings")
     fil.add_argument("--verdicts", required=True)
     fil.add_argument("--date", required=True)
+    fil.add_argument("--audit-round", help="the round of this audit's readings")
     fil.add_argument("--dry-run", action="store_true")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -248,7 +262,7 @@ def main(argv=None):
     try:
         with open(args.verdicts, encoding="utf-8") as fh:
             text = fh.read()
-        out = file_verdicts(args.root, text, args.date, args.dry_run)
+        out = file_verdicts(args.root, text, args.date, args.dry_run, audit_round=args.audit_round)
     except (OSError, ValueError, B.BankUnclean) as e:
         print(json.dumps({"error": str(e)}))
         return 2
