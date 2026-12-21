@@ -258,6 +258,21 @@ CLAIM_FACTOR_AFTER = (
 CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
 CLAIM_LABEL_PARTS = r"(?:[.,/-]\d{1,2})*"  # 3.2.1, 1-2; not 2,500 or 1/2000
 CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
+# A number that only names the window of a collection or a recording (#740): `24-hour urine`,
+# `24 h urinary calcium`, `24-hour ambulatory blood pressure`, `48-hour Holter`, `3-day food
+# diary`, `24-hour dietary recall`, `24-hour pH monitoring`, `24-hour ECG`. The window is part
+# of the test's name, so it is no figure; a number beside it is (`24-hour urine protein under
+# 300`, `a 24-hour urine 2 weeks after`). Only hours and days, and only straight before a word
+# of CLAIM_WINDOW_NAME: a treatment's length (`a 7-day course`, `for 7 days`), a deadline
+# (`within 24 hours`, `the 72-hour window`), an interval (`at 24-hour intervals`), a time of
+# watching (`monitor for 24-hour`) and an outcome's horizon (`30-day mortality`, `10-year
+# risk`) stay figures. A target stated only against the normal or reference range holds no
+# number and needs no signature unless its kind gates it (owner, #740).
+CLAIM_WINDOW_UNIT = r"(?:hours?|hrs?|h|days?|d)"
+CLAIM_WINDOW_NAME = (
+    r"(?:urine|urinary|collections?|ambulatory|Holter|ABPM|ECGs?|EKGs?|pH|impedance"
+    r"|(?:food|symptom|bladder)\s+diar(?:y|ies)|(?:dietary|food)\s+recalls?)"
+)
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
     re.compile(  # 4AT, 1D, 18F; not 2k, 10K, 3x, nor a unit against its number: 450ms, 2M
@@ -307,6 +322,10 @@ CLAIM_NOT_FIGURE = [
     ),
     re.compile(  # a count, '7 patients'
         r"\b%s\s+(?:%s|studies|trials|reports|series)\b" % (CLAIM_FIGURE_NUM, CLAIM_FIGURE_SHARE),
+        re.I,
+    ),
+    re.compile(  # a collection's or a recording's window, '24-hour urine', '48-hour Holter'
+        r"\b\d+\s?-?\s?" + CLAIM_WINDOW_UNIT + r"\b(?:\s*-\s*|\s+)" + CLAIM_WINDOW_NAME + r"\b",
         re.I,
     ),
 ]
