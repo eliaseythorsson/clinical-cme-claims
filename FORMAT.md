@@ -191,7 +191,8 @@ it, and `quarantine/log.jsonl` gets a line for each (`at`, `file`, `line`, `clai
 check's reasons, `follows`: a line that left only with another, which is a reading of a claim
 set aside or a later piece of a text that a line separator cut). The quarantine's files are
 written first and the bank's last, and a write that fails puts every file back: a line leaves
-its file only once it is kept. The merge's
+its file only once it is kept. A file whose every line is set aside is removed, not left empty
+(putting a line back makes it again). The merge's
 summary names them under `quarantined`, and the job's report and pull request say how many.
 Nothing under `quarantine/` is read by the check, a tool or a round: a claim set aside is out
 of the bank until it is put back. To put one back, mend the line and move it from the
@@ -211,9 +212,10 @@ Two limits, beyond which nothing is set aside and the merge stops as above:
   not counted): more means the check changed or a tool is at fault, not the lines, and a
   person looks first;
 - the bank must check clean once they are out. An id held by two files, a file in the wrong
-  place, a file that cannot be read (a byte order mark at a file's start reads as a fault of
-  its first line), or a standing its readings do not show is not a line's
-  fault: every file is put back as it was. Mend that by a pull request first.
+  place, a file that cannot be read or that starts with a byte order mark (the check reads the
+  mark as a fault of the first line, whose claim may be sound), or a standing its readings do
+  not show is not a line's fault: nothing is set aside, or every file is put back as it was.
+  Mend that by a pull request first.
 
 The weekly demote and the audit's `file` and `lapse` set nothing aside: they stop on a refused
 line until a merge has set it aside.

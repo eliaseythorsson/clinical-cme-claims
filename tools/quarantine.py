@@ -32,12 +32,13 @@ nothing aside beyond them:
   only follow another are not counted). More than a handful at once means the check
   changed or a tool is at fault, not the lines: a person looks first;
 - the bank must check clean once the lines are out. What is not a line's fault (an id held by
-  two files, a file in the wrong place or of no sub-topic, a file that is not UTF-8, a standing
-  its readings do not show) cannot be set aside. Then every file is put back as it was.
+  two files, a file in the wrong place or of no sub-topic, a file that is not UTF-8 or starts
+  with a byte order mark, a standing its readings do not show) cannot be set aside. Then every
+  file is put back as it was.
 
 The quarantine's files are written first and the bank's last, and a write that fails (a full
 disk, a file where the folder goes) puts every file back as it was: a line leaves its file
-only once it is kept.
+only once it is kept. A bank file whose every line is set aside is removed, not left empty.
 
 The report: `quarantined` (one object a line: `file`, `line`, `claim`, `why`, `follows`),
 `written` (the paths changed), `problems` (what is still refused; empty when clean) and `error`
@@ -109,15 +110,24 @@ def _value(piece, name):
     return value if isinstance(value, str) else None
 
 
+class ByteOrderMark(ValueError):
+    """A file that starts with a byte order mark: the check reads it as a fault of the first
+    line, whose claim may be sound, so it is the file's fault and not a line's (clinical-cme#700)."""
+
+
 def _files(root, folder):
-    """[(path relative to `root`, sub-topic, text)] of a bank folder's .jsonl files."""
+    """[(path relative to `root`, sub-topic, text)] of a bank folder's .jsonl files. Raises
+    ByteOrderMark on a file that starts with one."""
     top = os.path.join(root, folder)
     out = []
     if os.path.isdir(top):
         for path in check.bank_files([top]):
             if path.endswith(".jsonl"):
                 rel = os.path.relpath(path, root).replace(os.sep, "/")
-                out.append((rel, os.path.basename(path)[: -len(".jsonl")], _read(path)))
+                text = _read(path)
+                if text.startswith("\ufeff"):
+                    raise ByteOrderMark(rel)
+                out.append((rel, os.path.basename(path)[: -len(".jsonl")], text))
     return out
 
 
@@ -166,7 +176,7 @@ def _claim_lines(pieces, refused):
 def plan(root=B.ROOT, points=None):
     """(the lines the check refuses, the files without them): ([{file, line, claim, why,
     follows, text}], {path: text}). Raises UnicodeDecodeError or OSError on a file that cannot
-    be read: not a line's fault."""
+    be read, ByteOrderMark on one that starts with a byte order mark: not a line's fault."""
     points = check.load_points() if points is None else points
     found, after, kept, gone = [], {}, {}, {}
 
@@ -233,6 +243,10 @@ def quarantine(root=B.ROOT, points=None, limit=QUARANTINE_MAX, at=None, dry_run=
         out["problems"] = clean()
         out["error"] = "a file cannot be read (%s): not a line to set aside" % type(e).__name__
         return out
+    except ByteOrderMark as e:
+        out["problems"] = clean()
+        out["error"] = "%s starts with a byte order mark: not a line to set aside" % e
+        return out
     own = [f for f in found if not f["follows"]]
     if not found:
         out["problems"] = clean()
@@ -276,7 +290,10 @@ def quarantine(root=B.ROOT, points=None, limit=QUARANTINE_MAX, at=None, dry_run=
         return out
     try:
         for rel, text in writes.items():
-            _write(paths[rel], text)
+            if not text:  # a bank file whose every line is set aside goes
+                os.remove(paths[rel])
+            else:
+                _write(paths[rel], text)
         out["problems"] = clean()
     except OSError as e:  # a full disk, a file where the folder goes: every file as it was
         _restore(root, paths, before)
