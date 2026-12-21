@@ -62,7 +62,7 @@ class TheEntryCheck(unittest.TestCase):
 
     def test_a_long_text_with_no_space_is_read_in_linear_time(self):
         # the link pattern was quadratic on a run with no space: 209 s at 200 kB (clinical-cme#700)
-        for run in ("a" * 200000, "a-" * 100000, "1+" * 100000):
+        for run in ("a" * 200000, "a-" * 100000, "1+" * 100000) + tuple(c * 200000 for c in "1.+-"):
             start = time.monotonic()
             claims, found = check.read_bank_file(json.dumps(claim(statement=run)), points=POINTS)
             self.assertLess(time.monotonic() - start, 5)
