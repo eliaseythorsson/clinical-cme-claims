@@ -934,6 +934,96 @@ def bank_submission_problems(size, count, today=0):
     return out
 
 
+# A submission may also carry, beside its claims and readings, the examiner's live findings
+# (clinical-cme#713) and the claims a learner's dispute put in doubt (#719). Neither enters the
+# bank's claims: the bank keeps them as candidates until its weekly task has read each against
+# its page. A finding is a fact the examiner read on a page while grading, in its own words: a
+# claim's fields without a standing, an origin, a checked date or an anchor, with the date it was
+# read; its id starts CLAIM_FINDING_PREFIX. It never carries an anchor: words of a page would
+# reach the public bank before anyone checked whose they are (a library's are private, #406); the
+# weekly reader gives one from the page it read when it files the finding. A disputed entry
+# names a bank claim and how the dispute on the point it rests on was settled, never a word of
+# the debate.
+
+CLAIM_FINDING_PREFIX = "exm-"
+CLAIM_FINDING_FIELDS = (
+    "id",
+    "point",
+    "statement",
+    "kind",
+    "tier",
+    "source",
+    "url",
+    "locator",
+    "date",
+)
+CLAIM_FINDING_OPTIONAL = ("round", "fulltext_url")
+CLAIM_DISPUTED_FIELDS = ("claim", "point", "round", "date", "outcome")
+CLAIM_DISPUTED_OUTCOMES = ("learner_right", "both_defensible")
+
+
+def claim_finding_problems(finding, points=None):
+    """What is wrong with one live finding, as a list of lines (empty when nothing is). `points`
+    as in `claim_problems`: the claim the finding would become must pass the entry check of a
+    submitted claim."""
+    if not isinstance(finding, dict):
+        return ["a finding is a JSON object"]
+    out = []
+    unknown = sorted(set(finding) - set(CLAIM_FINDING_FIELDS) - set(CLAIM_FINDING_OPTIONAL))
+    if unknown:
+        out.append("fields not in the format: %s" % ", ".join(unknown))
+    missing = [f for f in CLAIM_FINDING_FIELDS if f not in finding]
+    if missing:
+        out.append("missing: %s" % ", ".join(missing))
+    fid = finding.get("id")
+    if isinstance(fid, str) and not fid.startswith(CLAIM_FINDING_PREFIX):
+        out.append("id: a finding's id starts %s" % CLAIM_FINDING_PREFIX)
+    if "date" in finding and not claim_date_ok(finding["date"]):
+        out.append("date: the date it was read, YYYY-MM-DD")
+    if out:
+        return out
+    return claim_problems(claim_from_finding(finding, library=True), points=points, submission=True)
+
+
+def claim_from_finding(finding, checked=None, anchor=None, library=False):
+    """The claim a finding becomes once a checker has read it against its page: its fields, with
+    standing checked and `checked` the day of that check (default: the day it was read). With
+    `anchor` (a few words the checker took from the page) its origin is round; with `library`
+    (a library document, whose wording stays private, #406) its origin is library and it has no
+    anchor. Neither is guessed: without an anchor and not `library` the claim lacks its anchor and
+    fails `claim_problems`; ValueError for both."""
+    if library and anchor is not None:
+        raise ValueError("a library claim has no anchor")
+    claim = {k: v for k, v in finding.items() if k not in ("date", "anchor")}
+    claim.update(standing="checked", checked=checked or finding.get("date"))
+    claim["origin"] = "library" if library else "round"
+    if anchor is not None:
+        claim["anchor"] = anchor
+    return claim
+
+
+def claim_disputed_problems(entry, points=None):
+    """What is wrong with one disputed entry, as a list of lines (empty when nothing is)."""
+    if not isinstance(entry, dict):
+        return ["a disputed entry is a JSON object"]
+    out = []
+    unknown = sorted(set(entry) - set(CLAIM_DISPUTED_FIELDS))
+    if unknown:
+        out.append("fields not in the format: %s" % ", ".join(unknown))
+    missing = [f for f in CLAIM_DISPUTED_FIELDS if f not in entry]
+    if missing:
+        out.append("missing: %s" % ", ".join(missing))
+    reading = {k: entry[k] for k in ("claim", "point", "round", "date") if k in entry}
+    out.extend(
+        p
+        for p in claim_reading_problems(dict(reading, verdict="agree"), points=points)
+        if not p.startswith("missing: ")
+    )
+    if "outcome" in entry and entry["outcome"] not in CLAIM_DISPUTED_OUTCOMES:
+        out.append("outcome: one of %s" % ", ".join(CLAIM_DISPUTED_OUTCOMES))
+    return out
+
+
 # ---------------------------------------------------------------- standing
 #
 # The bank as the job that files submissions holds it: {"claims": [record…], "log": [{"kind":

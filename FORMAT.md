@@ -110,7 +110,8 @@ that the merge fails on for any reason, is refused whole too, and no submission 
 fault may be the tools' own, so it is read again like a checksum refusal (`retry`, below, a last
 refusal in the fourth run) and named in the summary's `unreadable`, which the job reports.
 
-The document on the inbox page is `{round, created, claims, readings, engine, checksum}`. A
+The document on the inbox page is `{round, created, claims, readings, engine, checksum}`, and a
+close's may hold `findings` and `disputed` too ("Candidates", above). A
 round sends it once the round is saved, never when it is prepared (clinical-cme#498).
 
 **The checksum** (clinical-cme#498). The document reaches the page by an assistant retyping the
@@ -149,6 +150,41 @@ a `checksum` that is null or empty is refused as one that does not match, whatev
 since no engine ever wrote one. One such submission (9 readings) waited in the inbox on 2026-12-16, and
 no other had ever been sent; when no engine up to 8.13.0 submits any longer, lower
 `CHECKSUM_LEGACY` in `tools/bank.py` so that every submission needs its checksum.
+
+## Candidates
+
+A round's close may send, beside readings, two lists that wait apart from the bank's claims
+until the weekly task has read them (clinical-cme#713, #719). Both are summed in the checksum
+when the document holds them (`findings`, `disputed`), so a document without them keeps its
+old sum. The merge keeps them in `candidates/`, which no round and no check of the bank reads:
+
+- `candidates/findings.jsonl`: the examiner's **live findings**, facts read on a page while
+  grading, in its own words. A finding has a claim's fields without `standing`, `origin`,
+  `checked` and `anchor`, plus `date` (the day it was read): no words of a page travel with it
+  (a library's are private, clinical-cme#406), and one that carries an anchor is refused; its id starts `exm-`; the merge sets its `round`
+  to the submission's (`claim_finding_problems` in the engine module). Its `point` may be a
+  sub-topic alone: no decision point fits, which the weekly report lists for the owner. Nothing
+  is keyed, taught or carded from a finding while it waits.
+- `candidates/disputed.jsonl`: the bank claims a learner's dispute put in doubt, settled
+  `learner_right` or `both_defensible` on the point the claim carries: `claim`, `point`,
+  `round`, `date`, `outcome`, never a word of the debate (`claim_disputed_problems`). The claim
+  must be in the bank.
+
+A finding that agrees or disagrees with a bank claim the round held is not a candidate: it is
+an ordinary reading of that claim. Findings and disputed entries count towards the 300 a day.
+
+The weekly task (`tools/candidates.py`): `list --out FILE` gives the reader the disputed claims
+first, as contested ones are read first, then the findings; the reader reads every finding (no
+sample: they are few) and each disputed claim against its page. Its readings of disputed claims
+go into the audit's readings file (`audit.py file`); its verdicts on the findings
+(`{"id", "verdict": "pass" | "fail", "anchor" | "library": true}`, one a line) go to `file --verdicts FILE --date
+D --audit-round R`, which files a finding that passes as a claim, standing `checked` on that day
+(the reader is the separate checker the examiner's finding lacked), its round kept, with the
+reader's `anchor` from the page it read (origin `round`), or, with `"library": true` and no
+anchor, origin `library` (a library document); a pass with neither or both is refused and the
+finding stays; one that fails is dropped. A disputed entry leaves the file
+once its claim is read again on or after the entry's date by the audit (`R`), by another round's
+disagreeing reading, or by a signature: an ordinary round's agreeing reading leaves it waiting.
 
 ## The nightly merge and the weekly demote
 
