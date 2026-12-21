@@ -453,9 +453,15 @@ CLAIM_MARKUP_RE = re.compile(
     r"|\]\(|\*\*|__|`"  # a Markdown link, emphasis or code
     r"|[" + CLAIM_UNWRITABLE + r"]"  # a line end, another control character, a lone surrogate
 )
+# a scheme, or a name before a common top-level domain; each is tried only where a run of the
+# characters it is made of starts, so that a long text with no space reads in linear time (it was
+# quadratic: 200 kB of letters took minutes, #700), and refuses what the plainer pattern refused:
+# a letter, then scheme characters, then ://; a word boundary in a run of letters, digits and
+# hyphens just before a dot and a domain
 CLAIM_LINK_RE = re.compile(
-    r"[A-Za-z][A-Za-z0-9+.-]*://|\bwww\.|\bmailto:"
-    r"|\b[A-Za-z0-9-]+\.(?:com|org|net|gov|edu|io|info|ly|me)\b",
+    r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://|\bwww\.|\bmailto:"
+    r"|(?<![A-Za-z0-9-])(?:\b[A-Za-z0-9-]|[A-Za-z0-9]+-|-+[A-Za-z0-9])[A-Za-z0-9-]*"
+    r"\.(?:com|org|net|gov|edu|io|info|ly|me)\b",
     re.I,
 )
 CLAIM_INSTRUCTION_RE = re.compile(
@@ -1710,7 +1716,7 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
     the bank is clean but for that."""
     points = load_points() if points is None else points
     problems, count, cache = [], 0, {}
-    held = {}  # {claim id: the claims file that holds it}, over the files checked
+    held = {}  # {claim id: (the real path, the path) of the claims file that holds it}
     if submission:
         texts = []
         for path in list(paths) + list(readings):
@@ -1764,12 +1770,14 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             found_items, found = read_bank_file(text, points=points, point=point)
             mine, theirs = found_items, bank_readings(root, point, points)
             # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
-            # patch a claim by its id alone (clinical-cme#689)
+            # patch a claim by its id alone (clinical-cme#689); a file is the file it is, not its
+            # path's spelling, so one folder given twice holds no id twice
+            real = os.path.realpath(path)
             for claim in found_items:
-                if held.setdefault(claim["id"], path) != path:
+                if held.setdefault(claim["id"], (real, path))[0] != real:
                     problems.append(
                         "%s: id %s is also in %s: an id is one claim's in the whole bank"
-                        % (path, claim["id"], held[claim["id"]])
+                        % (path, claim["id"], held[claim["id"]][1])
                     )
         elif folder == EMPTY_FOLDER:
             found_items, found = read_empty_file(text, points=points, point=point)

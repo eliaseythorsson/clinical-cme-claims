@@ -128,8 +128,14 @@ def write_bank(bank, order, subtopics, new_readings=(), root=ROOT):
         rel = check.bank_readings_path(sub)
         path = os.path.join(root, *rel.split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write("".join(check.claim_reading_line(r) + "\n" for r in appended[sub]))
+        text = "".join(check.claim_reading_line(r) + "\n" for r in appended[sub])
+        with open(path, "a+b") as fh:
+            # a file whose last line has no line end would join it to the first appended (#700)
+            if fh.seek(0, os.SEEK_END):
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    text = "\n" + text
+            fh.write(text.encode("utf-8"))
         written.append(rel)
     return written
 
