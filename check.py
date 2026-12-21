@@ -258,20 +258,55 @@ CLAIM_FACTOR_AFTER = (
 CLAIM_LABEL_SMALL = r"(?:1[0-3]|[1-9])"
 CLAIM_LABEL_PARTS = r"(?:[.,/-]\d{1,2})*"  # 3.2.1, 1-2; not 2,500 or 1/2000
 CLAIM_LABEL_RANGE = r"(?:[/-]" + CLAIM_LABEL_SMALL + r")?"
-# A number that only names the window of a collection or a recording (#740): `24-hour urine`,
-# `24 h urinary calcium`, `24-hour ambulatory blood pressure`, `48-hour Holter`, `3-day food
-# diary`, `24-hour dietary recall`, `24-hour pH monitoring`, `24-hour ECG`. The window is part
-# of the test's name, so it is no figure; a number beside it is (`24-hour urine protein under
-# 300`, `a 24-hour urine 2 weeks after`). Only hours and days, and only straight before a word
-# of CLAIM_WINDOW_NAME: a treatment's length (`a 7-day course`, `for 7 days`), a deadline
-# (`within 24 hours`, `the 72-hour window`), an interval (`at 24-hour intervals`), a time of
-# watching (`monitor for 24-hour`) and an outcome's horizon (`30-day mortality`, `10-year
-# risk`) stay figures. A target stated only against the normal or reference range holds no
-# number and needs no signature unless its kind gates it (owner, #740).
+# A number that only names the window of a collection or a recording (#740), in a closed list
+# of test names (CLAIM_WINDOW_NAME): `24-hour urine [collection]`, `24 h urinary calcium`,
+# `24-hour ambulatory blood pressure monitoring`, `48-hour Holter`, `24-hour ABPM`, `24-hour
+# ECG`, `24-hour pH(-impedance) monitoring`, `3-day food diary`, `24-hour dietary recall`. The
+# window is part of the test's name, so it is no figure; a number beside it is (`24-hour urine
+# protein under 300`, `a 24-hour urine 2 weeks after`). It is a gate, so it errs toward a
+# figure: only hours and days; only straight before the name, with no word between; never
+# after a word of CLAIM_WINDOW_BEFORE (`for 3-day urinary`, `within 24 h urine`, `after 2 h pH
+# monitoring`); `urinary` not before a word of CLAIM_WINDOW_NOT_URINARY (`7 d urinary tract
+# infection`), `urine` not before `output`, `ambulatory` and `pH` only as part of a test's name
+# (`within 48 h ambulatory`, `2 d ambulatory care` are figures), and `collection` only after
+# `urine`. A treatment's length (`a 7-day course`, `for 7 days`), a deadline (`within 24
+# hours`, `the 72-hour window`), an interval (`at 24-hour intervals`), a time of watching
+# (`monitor for 24-hour`) and an outcome's horizon (`30-day mortality`, `10-year risk`) stay
+# figures. A target stated only against the normal or reference range holds no number and
+# needs no signature unless its kind gates it (owner, #740).
 CLAIM_WINDOW_UNIT = r"(?:hours?|hrs?|h|days?|d)"
+CLAIM_WINDOW_BEFORE = (
+    "for",
+    "within",
+    "after",
+    "over",
+    "beyond",
+    "by",
+    "in",
+    "every",
+    "each",
+    "per",
+    "than",
+    "up to",
+    "at least",
+    "past",
+    "under",
+)
+CLAIM_WINDOW_NOT_URINARY = (
+    r"(?:tract|catheters?|catheterisation|catheterization|retention|infections?|incontinence"
+    r"|drainage|output|symptoms?)"
+)
+CLAIM_WINDOW_RECORDING = r"(?:monitoring|recordings?|stud(?:y|ies)|testing)"
 CLAIM_WINDOW_NAME = (
-    r"(?:urine|urinary|collections?|ambulatory|Holter|ABPM|ECGs?|EKGs?|pH|impedance"
-    r"|(?:food|symptom|bladder)\s+diar(?:y|ies)|(?:dietary|food)\s+recalls?)"
+    r"(?:urine(?!\s+output)(?:\s+collections?)?"
+    r"|urinary(?!\s+" + CLAIM_WINDOW_NOT_URINARY + r"\b)"
+    r"|ambulatory\s+(?:blood\s+pressure|BP|ECGs?|EKGs?|pH|impedance|monitoring|recordings?)"
+    r"|Holter|ABPM|ECGs?|EKGs?"
+    r"|pH(?:[\s-]+impedance)?\s+"
+    + CLAIM_WINDOW_RECORDING
+    + r"|impedance\s+"
+    + CLAIM_WINDOW_RECORDING
+    + r"|(?:food|symptom|bladder)\s+diar(?:y|ies)|(?:dietary|food)\s+recalls?)"
 )
 CLAIM_NOT_FIGURE = [
     re.compile(r"(?<=[A-Za-zα-ωΑ-Ω])-?\d+(?:[.,/]\d+)*[A-Za-z]*"),  # P2Y12, IL-17A, NG12, PCV20
@@ -325,7 +360,12 @@ CLAIM_NOT_FIGURE = [
         re.I,
     ),
     re.compile(  # a collection's or a recording's window, '24-hour urine', '48-hour Holter'
-        r"\b\d+\s?-?\s?" + CLAIM_WINDOW_UNIT + r"\b(?:\s*-\s*|\s+)" + CLAIM_WINDOW_NAME + r"\b",
+        "".join(r"(?<!\b%s\s)" % w.replace(" ", r"\s") for w in CLAIM_WINDOW_BEFORE)
+        + r"\b\d+\s?-?\s?"
+        + CLAIM_WINDOW_UNIT
+        + r"\b(?:\s*-\s*|\s+)"
+        + CLAIM_WINDOW_NAME
+        + r"\b",
         re.I,
     ),
 ]
