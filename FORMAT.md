@@ -177,11 +177,12 @@ The weekly task (`tools/candidates.py`): `list --out FILE` gives the reader the 
 first, as contested ones are read first, then the findings; the reader reads every finding (no
 sample: they are few) and each disputed claim against its page. Its readings of disputed claims
 go into the audit's readings file (`audit.py file`); its verdicts on the findings
-(`{"id", "verdict": "pass" | "fail", "anchor"}`, one a line) go to `file --verdicts FILE --date
+(`{"id", "verdict": "pass" | "fail", "anchor" | "library": true}`, one a line) go to `file --verdicts FILE --date
 D --audit-round R`, which files a finding that passes as a claim, standing `checked` on that day
 (the reader is the separate checker the examiner's finding lacked), its round kept, with the
-reader's `anchor` from the page it read (origin `round`), or with none and origin `library` when
-the page is a library document; one that fails is dropped. A disputed entry leaves the file
+reader's `anchor` from the page it read (origin `round`), or, with `"library": true` and no
+anchor, origin `library` (a library document); a pass with neither or both is refused and the
+finding stays; one that fails is dropped. A disputed entry leaves the file
 once its claim is read again on or after the entry's date by the audit (`R`), by another round's
 disagreeing reading, or by a signature: an ordinary round's agreeing reading leaves it waiting.
 

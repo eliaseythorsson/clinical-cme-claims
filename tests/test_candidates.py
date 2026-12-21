@@ -89,6 +89,11 @@ class Merge(Bank):
         self.assertEqual(self.lines(C.FINDINGS), [])
         self.assertTrue(any("anchor" in r["reason"] for r in refusals))
 
+    def test_a_line_out_of_form_in_the_candidates_is_a_problem_of_the_merge(self):
+        self.write(C.FINDINGS, [dict(finding(1), round=R1, anchor="oil the widget first")])
+        out, _ = self.merge([close_sub(1, R1, findings=[finding(2)])])
+        self.assertTrue(any(C.FINDINGS in p and "anchor" in p for p in out["problems"]))
+
     def test_a_finding_whose_host_is_private_is_refused(self):
         sub = close_sub(1, R1, findings=[finding(1, url="https://intranet-mirror.example.com/x")])
         out, refusals = self.merge([sub])
@@ -174,15 +179,33 @@ class Weekly(Bank):
         self.assertEqual([d["claim"] for d in self.lines(C.DISPUTED)], ["b1"])
         self.assertEqual(check.claim_problems(filed, points=check.load_points()), [])
 
-    def test_a_pass_without_an_anchor_is_filed_as_a_library_claim(self):
+    def test_a_library_pass_is_filed_without_an_anchor(self):
         self.held()
         out = C.file_verdicts(
-            self.root, json.dumps({"id": "exm-%016x" % 3, "verdict": "pass"}), "2026-12-21"
+            self.root,
+            json.dumps({"id": "exm-%016x" % 3, "verdict": "pass", "library": True}),
+            "2026-12-21",
         )
         self.assertEqual(out["filed"], ["exm-%016x" % 3])
         filed = self.claims()["exm-%016x" % 3]
         self.assertEqual(filed["origin"], "library")
         self.assertNotIn("anchor", filed)
+
+    def test_a_pass_with_neither_an_anchor_nor_library_or_with_both_is_refused(self):
+        self.held()
+        verdicts = "\n".join(
+            json.dumps(v)
+            for v in (
+                {"id": "exm-%016x" % 1, "verdict": "pass"},  # a forgotten anchor: never guessed
+                {"id": "exm-%016x" % 3, "verdict": "pass", "anchor": "x y", "library": True},
+                {"id": "exm-%016x" % 2, "verdict": "pass", "library": "yes"},
+            )
+        )
+        out = C.file_verdicts(self.root, verdicts, "2026-12-21")
+        self.assertEqual(out["filed"], [])
+        self.assertEqual([r["id"] for r in out["refused"]], ["exm-%016x" % n for n in (1, 3, 2)])
+        self.assertNotIn("exm-%016x" % 1, self.claims())
+        self.assertEqual(len(self.lines(C.FINDINGS)), 3)  # they stay for the next reading
 
     def corroborate(self, readings, standing="corroborated"):
         self.write("readings/RHEUM/RHEUM-01b.jsonl", readings)

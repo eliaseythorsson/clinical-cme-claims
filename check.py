@@ -982,20 +982,23 @@ def claim_finding_problems(finding, points=None):
         out.append("date: the date it was read, YYYY-MM-DD")
     if out:
         return out
-    return claim_problems(claim_from_finding(finding), points=points, submission=True)
+    return claim_problems(claim_from_finding(finding, library=True), points=points, submission=True)
 
 
-def claim_from_finding(finding, checked=None, anchor=None):
+def claim_from_finding(finding, checked=None, anchor=None, library=False):
     """The claim a finding becomes once a checker has read it against its page: its fields, with
     standing checked and `checked` the day of that check (default: the day it was read). With
-    `anchor` (a few words the checker took from the page) its origin is round; without, library
-    and no anchor (a source whose wording stays private, #406)."""
+    `anchor` (a few words the checker took from the page) its origin is round; with `library`
+    (a library document, whose wording stays private, #406) its origin is library and it has no
+    anchor. Neither is guessed: without an anchor and not `library` the claim lacks its anchor and
+    fails `claim_problems`; ValueError for both."""
+    if library and anchor is not None:
+        raise ValueError("a library claim has no anchor")
     claim = {k: v for k, v in finding.items() if k not in ("date", "anchor")}
     claim.update(standing="checked", checked=checked or finding.get("date"))
-    if anchor is None:
-        claim["origin"] = "library"
-    else:
-        claim.update(origin="round", anchor=anchor)
+    claim["origin"] = "library" if library else "round"
+    if anchor is not None:
+        claim["anchor"] = anchor
     return claim
 
 

@@ -28,9 +28,10 @@ file and `audit.py file` counts it.
 standing checked on `--date` (the format's `submit`, as a submission's claim: the reader is the
 checker the examiner's finding never had), its round kept so that round never reads it; one that
 fails is dropped. A finding carries no anchor (words of a page reach the bank only once read
-here): a pass gives `anchor`, a few words of the page the reader read, and is filed origin round;
-a pass without one (a library document, whose wording stays private) is filed origin library,
-no anchor. Either way it leaves the file; a finding without a verdict stays. It also takes out of
+here): a pass gives either `anchor`, a few words of the page the reader read (filed origin
+round), or `"library": true`, a library document whose wording stays private (filed origin
+library, no anchor); a pass with neither or both is refused and the finding stays. Either
+way it leaves the file; a finding without a verdict stays. It also takes out of
 `candidates/disputed.jsonl` each claim no longer in the bank, and each claim read again on or
 after the entry's own date: by this audit (`--audit-round R`, the round of the audit's
 readings), by a reading of any other round that disagrees, or by a signature. An ordinary round's
@@ -167,9 +168,16 @@ def file_verdicts(
                 {"line": n, "id": fid, "why": "not a finding of the file, or no pass or fail"}
             )
             continue
-        anchor = v.get("anchor")
+        anchor, library = v.get("anchor"), v.get("library", False)
+        why = None
         if anchor is not None and not (isinstance(anchor, str) and anchor.strip()):
-            out["refused"].append({"line": n, "id": fid, "why": "anchor: a few words, as text"})
+            why = "anchor: a few words, as text"
+        elif library not in (True, False):
+            why = "library: true or left out"
+        elif v["verdict"] == "pass" and (anchor is None) == (library is False):
+            why = "a pass gives an anchor from the page, or library true (no anchor), never both"
+        if why:
+            out["refused"].append({"line": n, "id": fid, "why": why})
             continue
         if fid in done:
             continue
@@ -177,7 +185,7 @@ def file_verdicts(
         if v["verdict"] == "fail":
             out["failed"].append(fid)
             continue
-        claim = check.claim_from_finding(by_id[fid], checked=date, anchor=anchor)
+        claim = check.claim_from_finding(by_id[fid], checked=date, anchor=anchor, library=library)
         if B.find(bank, fid) is not None:
             out["refused"].append({"line": n, "id": fid, "why": "already a claim of the bank"})
             continue

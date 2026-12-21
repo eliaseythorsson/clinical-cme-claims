@@ -374,6 +374,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             touched.add(sub)
 
     written = B.write_bank(bank, order, touched, new_readings, root)
+    # the candidates as they stood: a line out of form is a problem, not dropped unseen by `add`
+    unclean = C.read(root, points)[2]
     added, rels = C.add(root, held["findings"], held["disputed"], points)
     out["findings"], out["disputed"] = added["findings"], added["disputed"]
     written += [r.replace(os.sep, "/") for r in rels]
@@ -389,7 +391,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         points=points,
         root=root,
     )
-    problems += C.read(root, points)[2]  # the candidates as written: never a line out of form
+    problems += unclean + C.read(root, points)[2]
     written = aside["written"] + [p for p in written if p not in aside["written"]]
     out.update(written=written, problems=problems, refused=len(refusals))
     return out, refusals
