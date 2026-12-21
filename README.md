@@ -30,6 +30,10 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
 - `empty/<DOMAIN>/<sub-topic>.jsonl`: the decision points a passage pass left with no claim of
   their own, with the hashes of their sources' files, so that the next passes leave them until
   a document changes or eight weeks pass (clinical-cme#549; FORMAT.md, "Points left empty")
+- `candidates/` and `tools/candidates.py`: what a round's close sends that waits for the weekly
+  task to read it (clinical-cme#713, #719): the examiner's live findings (`exm-` ids), filed as
+  claims once a reader has checked each against its page, and the claims a learner's dispute put
+  in doubt, read again first (FORMAT.md, "Candidates")
 - `successors.json`: the newer editions the owner has confirmed, old tag and new tag, added only
   in a session with him (clinical-cme#517)
 - `tools/build_queue.py`: the signing page's queue, the claims waiting for a physician, most used

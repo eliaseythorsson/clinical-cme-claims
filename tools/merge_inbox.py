@@ -9,8 +9,8 @@
 DUMP.json is what the nightly job read from the inbox page and the signing page, as data only:
 
     {"submissions": [{"path": "inbox/<submitter>/submissions/<id>", "updatedAt": "<the
-                      database's time>", "data": {round, created, claims, readings, engine,
-                      checksum}},
+                      database's time>", "data": {round, created, claims, readings,
+                      [findings, disputed,] engine, checksum}},
                      ...],
      "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at}},
                      ...]}
@@ -28,7 +28,11 @@ reserved one, refuses the claim); a claim whose url names a document the bank ho
 title takes that title (`titled`: bank.bank_title, clinical-cme#447); a claim already in the
 bank is passed over; each reading of a
 bank claim is counted by `claims_reduce` `read` (corroborated, contested, a signed claim marked)
-and appended to its readings file, a round's second reading of a claim dropped. Then every
+and appended to its readings file, a round's second reading of a claim dropped; a close's
+`findings` and `disputed` (clinical-cme#713, #719) are checked by the format's
+`claim_finding_problems` and `claim_disputed_problems` (a finding's host resolved too, its round
+set to the submission's, a disputed claim in the bank) and kept in `candidates/`, never among
+the claims, until the weekly task reads them (tools/candidates.py). Then every
 signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
 signed on the date of `at`; withdraw → `review` not agreed; dispute → an open dispute, written as
 contested without a signature until it is signed again; edit → `edit` (`fields`, `sign`, `at`);
@@ -86,13 +90,32 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import bank as B  # noqa: E402 -- tools/bank.py, beside this file
+import candidates as C  # noqa: E402 -- tools/candidates.py
 import quarantine as Q  # noqa: E402 -- tools/quarantine.py
 from bank import check  # noqa: E402
 
 OWNER = "owner"
-SUBMISSION_FIELDS = ("round", "created", "claims", "readings", "engine", "checksum")
+SUBMISSION_FIELDS = (
+    "round",
+    "created",
+    "claims",
+    "readings",
+    "findings",  # a close's live findings (clinical-cme#713): candidates, never claims
+    "disputed",  # a close's disputed claims (clinical-cme#719): candidates for a reading
+    "engine",
+    "checksum",
+)
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
-COUNTS = ("claims", "readings", "passed_over", "titled", "dropped_readings", "unchecked")
+COUNTS = (
+    "claims",
+    "readings",
+    "passed_over",
+    "titled",
+    "dropped_readings",
+    "unchecked",
+    "findings",
+    "disputed",
+)
 ACTIONS = ("sign", "withdraw", "dispute", "edit", "comment")
 REASONS_MAX = 25  # refusals logged per submission; the rest counted in one line
 MERGED_IDS_MAX = 2000  # the paths `state/merged` keeps as handled; the oldest go first
@@ -112,10 +135,10 @@ def _shape(data):
     extra = sorted(set(data) - set(SUBMISSION_FIELDS))
     if extra:
         return "fields not in the inbox's format: %s" % ", ".join(extra)
-    if not isinstance(data.get("claims", []), list) or not isinstance(
-        data.get("readings", []), list
-    ):
+    if not all(isinstance(data.get(k, []), list) for k in ("claims", "readings")):
         return "claims and readings are lists"
+    if not all(isinstance(data.get(k, []), list) for k in ("findings", "disputed")):
+        return "findings and disputed are lists"
     rnd = data.get("round")
     if rnd is not None and not (isinstance(rnd, str) and check.CLAIM_ROUND_RE.match(rnd)):
         return "round: an anonymous hash, 16 to 64 hex digits, or null"
@@ -168,6 +191,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "titled": 0,
         "dropped_readings": 0,
         "unchecked": 0,
+        "findings": 0,
+        "disputed": 0,
         "signed": 0,
         "refused": 0,
         "retry": [],
@@ -178,6 +203,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     def refuse(where, reason):
         refusals.append({"submission": where, "reason": reason[:300], "at": at})
 
+    held = {"findings": [], "disputed": []}  # the run's candidates, written after the bank
     subs = [s for s in dump.get("submissions") or [] if isinstance(s, dict)]
     subs.sort(key=lambda s: _field(s, "created"))
     day_counts = {}
@@ -187,6 +213,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         of the run itself, so a submission it raises on leaves nothing behind."""
         got = dict.fromkeys(COUNTS, 0)
         got.update(why=[], retry=False, day=None, filed=[], touched=set())
+        got["candidates"] = {"findings": [], "disputed": []}
         data = sub.get("data")
         who = _submitter(path)
         why = "not a submission's path" if who is None else _shape(data)
@@ -199,18 +226,18 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             got["retry"] = True  # read again next run, not handled (clinical-cme#577)
             return bank, got
         claims, readings = data.get("claims") or [], data.get("readings") or []
+        findings, disputed = data.get("findings") or [], data.get("disputed") or []
+        lines = len(claims) + len(readings) + len(findings) + len(disputed)
         # a lone surrogate has no UTF-8: counted as the three bytes it would take
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8", "surrogatepass"))
         stamp = sub.get("updatedAt")  # the database's time, not the submitter's word
         stamp = stamp if check.claim_at_ok(stamp) else at
         day = (who, stamp[:10])
-        refused = check.bank_submission_problems(
-            size, len(claims) + len(readings), today=day_counts.get(day, 0)
-        )
+        refused = check.bank_submission_problems(size, lines, today=day_counts.get(day, 0))
         if refused:
             got["why"].append("refused whole: " + "; ".join(refused))
             return bank, got
-        got["day"] = (day, len(claims) + len(readings))
+        got["day"] = (day, lines)
         got["unchecked"] = 1 if unchecked else 0
         reasons, rnd = [], data.get("round")
         for claim in claims:
@@ -266,6 +293,38 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             got["readings"] += 1
             got["filed"].append(json.loads(check.claim_reading_line(reading)))
             got["touched"].add(check.claim_subtopic(reading["point"]))
+        # the close's candidates (clinical-cme#713, #719): kept apart from the bank's claims
+        # until the weekly task has read them (tools/candidates.py)
+        for finding in findings:
+            if isinstance(finding, dict) and rnd:
+                finding = dict(finding, round=rnd)
+            fid = finding.get("id") if isinstance(finding, dict) else None
+            found = check.claim_finding_problems(finding, points=points)
+            if not found:
+                found = B.claim_hosts_problems(check.claim_from_finding(finding), resolver, cache)
+            if found:
+                reasons.append("finding %s: %s" % (fid, "; ".join(found)))
+                continue
+            if B.find(bank, fid) is not None or fid in [
+                f["id"] for f in got["candidates"]["findings"]
+            ]:
+                got["passed_over"] += 1
+                continue
+            got["candidates"]["findings"].append(finding)
+        for entry in disputed:
+            cid = entry.get("claim") if isinstance(entry, dict) else None
+            found = check.claim_disputed_problems(entry, points=points)
+            if not found and entry.get("round") != rnd:
+                found = ["round: not the submission's round"]
+            if not found and B.find(bank, cid, entry["point"]) is None:
+                found = [
+                    "claim %s is not in the bank file of %s"
+                    % (cid, check.claim_subtopic(entry["point"]))
+                ]
+            if found:
+                reasons.append("disputed %s: %s" % (cid, "; ".join(found)))
+                continue
+            got["candidates"]["disputed"].append(entry)
         got["why"] = reasons[:REASONS_MAX]
         if len(reasons) > REASONS_MAX:
             got["why"].append("and %d more refused" % (len(reasons) - REASONS_MAX))
@@ -296,6 +355,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             out[name] += got[name]
         new_readings.extend(got["filed"])
         touched.update(got["touched"])
+        for name in ("findings", "disputed"):
+            held[name].extend(got["candidates"][name])
 
     sigs = [s for s in dump.get("signatures") or [] if isinstance(s, dict)]
     sigs.sort(key=lambda s: _field(s, "at"))
@@ -313,6 +374,9 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             touched.add(sub)
 
     written = B.write_bank(bank, order, touched, new_readings, root)
+    added, rels = C.add(root, held["findings"], held["disputed"], points)
+    out["findings"], out["disputed"] = added["findings"], added["disputed"]
+    written += [r.replace(os.sep, "/") for r in rels]
     problems, _ = check.check(
         [
             p

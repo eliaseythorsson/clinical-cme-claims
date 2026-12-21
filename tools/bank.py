@@ -278,6 +278,9 @@ def bank_title(titles, claim):
 # engine it names.
 
 SUBMISSION_SUMMED = ("round", "created", "claims", "readings", "engine")
+# a close's document (clinical-cme#713, #719) may hold these too: summed only when it holds them,
+# so that every document written before them keeps its checksum
+SUBMISSION_SUMMED_IF_HELD = ("findings", "disputed")
 CHECKSUM_LEGACY = (8, 13, 0)  # the last engine version whose submissions carry no checksum
 _NUMBER = r"(0|[1-9][0-9]{0,5})"
 ENGINE_RE = re.compile(r"\.".join([_NUMBER] * 3))
@@ -287,6 +290,9 @@ def submission_checksum(data):
     """The checksum of a submission's document, as the engine computes it (the comment above)."""
     body = {k: data.get(k) for k in SUBMISSION_SUMMED}
     body["claims"], body["readings"] = body["claims"] or [], body["readings"] or []
+    for k in SUBMISSION_SUMMED_IF_HELD:
+        if k in data:
+            body[k] = data[k]
     text = json.dumps(body, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(text.encode("ascii")).hexdigest()
 

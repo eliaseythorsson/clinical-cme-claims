@@ -105,6 +105,16 @@ class ChecksumParity(unittest.TestCase):
             "checksum": "sha256:" + "0" * 64,
         },
         {"engine": "8.14.0"},
+        {  # a close's document: findings and disputed are summed when held (clinical-cme#713)
+            "round": "cd" * 8,
+            "created": "2026-12-21T08:40:00Z",
+            "claims": [],
+            "readings": [],
+            "findings": [{"id": "exm-0123456789abcdef", "statement": "W\u00efdgets hum."}],
+            "disputed": [{"claim": "lib-1-1", "outcome": "learner_right"}],
+            "engine": "8.17.0",
+        },
+        {"round": None, "created": "2026-12-21T08:40:00Z", "findings": None},
     ]
 
     def test_the_engine_and_the_bank_compute_the_same_checksum(self):
