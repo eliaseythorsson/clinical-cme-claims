@@ -441,6 +441,47 @@ class TheLimits(Quarantine):
         self.assertTrue(out["problems"])
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_byte_order_mark_is_no_line_to_set_aside(self):
+        # it reads as a fault of the file's first line, whose claim is sound (clinical-cme#700)
+        self.write(FILE, [claim("b1"), claim("b2")])
+        self.write(READINGS, [])
+        self.put(FILE, "\ufeff" + self.text(FILE))
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT)
+        self.assertIn("byte order mark", out["error"])
+        self.assertEqual((out["quarantined"], out["written"]), ([], []))
+        self.assertTrue(out["problems"])
+        self.assertEqual(self.snapshot(), before)
+
+
+class AFileEmptied(Quarantine):
+    def test_a_file_whose_every_line_is_set_aside_is_removed_and_put_back_whole(self):
+        # an empty claims file of a sub-topic stayed behind (clinical-cme#700)
+        other, others = "claims/RHEUM/RHEUM-01a.jsonl", "readings/RHEUM/RHEUM-01a.jsonl"
+        self.write(other, [claim("a1", "RHEUM-01a", statement=LONG)])
+        self.write(others, [reading("a1", R1, point="RHEUM-01a")])
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT, dry_run=True)
+        self.assertIn(other, out["written"])
+        self.assertEqual(self.snapshot(), before)
+        out = Q.quarantine(self.root, at=AT)
+        self.assertEqual((out["error"], out["problems"]), (None, []))
+        self.assertIn(other, out["written"])
+        self.assertIn(others, out["written"])
+        for rel in (other, others):
+            self.assertFalse(os.path.exists(os.path.join(self.root, *rel.split("/"))))
+        self.assertEqual(self.text(FILE).count("\n"), 1)  # the file that keeps a line stays
+        self.assertEqual(self.problems(), [])
+
+    def test_a_file_removed_comes_back_when_every_file_is_put_back(self):
+        other = "claims/RHEUM/RHEUM-01a.jsonl"
+        self.write(other, [claim("a1", "RHEUM-01a", statement=LONG)])
+        self.write("claims/RHEUM/RHEUM-02a.jsonl", [claim("b1", "RHEUM-02a")])  # not a line's
+        before = self.snapshot()
+        out = Q.quarantine(self.root, at=AT)
+        self.assertIn("does not check clean without the refused lines", out["error"])
+        self.assertEqual(self.snapshot(), before)
+
 
 class TheCommandLine(Quarantine):
     def test_a_dry_run_writes_nothing_and_names_what_it_would(self):

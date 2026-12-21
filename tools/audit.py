@@ -19,23 +19,23 @@ these keys and no others: `id`, `point`, `kind`, `source` (the claim's source ob
 `locator`.
 
 `file` files the readings that came back, through the format's own transition (`claims_reduce`
-"read"), as the nightly merge does for a submission's (clinical-cme#687). FILE holds one reading
-a line (FORMAT.md, "Readings"). Each is checked as a reading of its claim in the bank and counted
-on it, one sub-topic at a time: one that agrees makes a checked claim corroborated, one that
-disagrees makes it contested (a signed claim stays signed, marked by its readings for the weekly
-demote); the reading is appended to `readings/<DOMAIN>/<sub-topic>.jsonl` and the claims file is
-written when a standing changed. A round's second reading of a claim is dropped; a reading that
-is not one, of no claim in the bank, from the round that wrote the claim, or of a withdrawn or
-lapsed claim is refused, named under `refused` by claim, point and reason, and nothing of it is
-written. No session copies a reading into `readings/` by hand. Before FILE's, the command applies
-the readings already in `readings/` that their claim's standing does not show (those `check.py`
-names: `check.claim_standing_due`), the same way; without `--readings` it does that alone. The
-report: `filed` (readings appended), `dropped`, `refused`, `applied` (claims whose readings in
-`readings/` were applied), `corroborated` and `contested` (the ids whose standing changed),
-`written`, `problems`. With `--dry-run` nothing is written. A bank that does not check clean
-before the change, a standing its readings do not show apart, is refused and nothing is written.
-Exit 0 when the bank checks clean after the change, 1 when it does not, 2 for a readings file
-that cannot be read or a bank that is not clean.
+"read"), as the nightly merge does for a submission's (clinical-cme#687). FILE holds one reading a
+line (FORMAT.md, "Readings"). Each is checked as a reading of its claim in the bank and counted on
+it, one sub-topic at a time: one that agrees makes a checked claim corroborated, one that disagrees
+makes it contested (a signed claim stays signed, marked by its readings for the weekly demote); the
+reading is appended to `readings/<DOMAIN>/<sub-topic>.jsonl` and the claims file is written when a
+standing changed. A round's second reading of a claim is dropped; a reading that is not one, of no
+claim in the bank, from the round that wrote the claim, of a withdrawn or lapsed claim, or dated
+after today (UTC) is refused, named under `refused` by claim, point and reason, and nothing of it
+is written. No session copies a reading into `readings/` by hand. Before FILE's, the command
+applies the readings already in `readings/` that their claim's standing does not show (those
+`check.py` names: `check.claim_standing_due`), the same way; without `--readings` it does that
+alone. The report: `filed` (readings appended), `dropped`, `refused`, `applied` (claims whose
+readings in `readings/` were applied), `corroborated` and `contested` (the ids whose standing
+changed), `written`, `problems`. With `--dry-run` nothing is written. A bank that does not check
+clean before the change, a standing its readings do not show apart, is refused and nothing is
+written. Exit 0 when the bank checks clean after the change, 1 when it does not, 2 for a readings
+file that cannot be read or a bank that is not clean.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed. It has two sources, and this command reads both itself, so no session
@@ -390,6 +390,9 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
                 why = ["claim %s is not in the bank file of %s" % (cid, sub)]
             else:
                 why = check.claim_reading_problems(reading, claim=record)
+        if not why and reading["date"] > check.utc_today().isoformat():
+            # a reading of a day to come would keep its claim out of the samples until then
+            why = ["date: after today (UTC); a reading holds the day it was read"]
         if why:
             where = reading if isinstance(reading, dict) else {}
             refused.append(
