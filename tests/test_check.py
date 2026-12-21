@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -58,6 +59,15 @@ class TheEntryCheck(unittest.TestCase):
         self.assertEqual(problems(submission=True), [])
         self.assertEqual(problems(origin="library", anchor=None), [])
         self.assertEqual(problems(statement="Sodium >155 mmol/L; eGFR <30."), [])
+
+    def test_a_long_text_with_no_space_is_read_in_linear_time(self):
+        # the link pattern was quadratic on a run with no space: 209 s at 200 kB (clinical-cme#700)
+        for run in ("a" * 200000, "a-" * 100000, "1+" * 100000):
+            start = time.monotonic()
+            claims, found = check.read_bank_file(json.dumps(claim(statement=run)), points=POINTS)
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertEqual(claims, [])
+            self.assertTrue(any("characters" in p for p in found), found)
 
     def test_a_missing_source(self):
         self.refuses("missing: source", source=None)
@@ -180,6 +190,13 @@ class TheBank(unittest.TestCase):
             found,
             ["%s: id c2 is also in %s: an id is one claim's in the whole bank" % (first, second)],
         )
+
+    def test_one_folder_under_two_spellings_holds_no_id_twice(self):
+        # clinical-cme#689: files are compared as the files they are, not by the path's spelling
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim(), claim(id="c2")])
+        folder = os.path.join(self.root, "claims")
+        found, count = self.run_check([folder, os.path.join(folder, ".", "")])
+        self.assertEqual((found, count), ([], 4))
 
     def test_the_whole_banks_check_reads_the_successors_file(self):
         # clinical-cme#691: what `audit.py lapse` would refuse, the check refuses

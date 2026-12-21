@@ -3,6 +3,7 @@
 on a generated bank in a temporary folder (widgets only). Run: python3 -m unittest discover -s tests"""
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -635,6 +636,18 @@ class File(Base):
             (got["own"], got["gone"], got["c3"]), ("checked", "withdrawn", "corroborated")
         )
         self.assertEqual(self.clean(), [])
+
+    def test_a_reading_dated_after_today_is_refused(self):
+        # a future date would keep its claim out of the samples until then (#700)
+        tomorrow = (check.utc_today() + datetime.timedelta(days=1)).isoformat()
+        code, out = self.file([reading("c1", date=tomorrow), reading("c2")])
+        self.assertEqual((code, out["filed"]), (0, 1))
+        self.assertEqual([(r["line"], r["claim"]) for r in out["refused"]], [(1, "c1")])
+        self.assertIn("after today", " ".join(out["refused"][0]["why"]))
+        self.assertEqual([r["claim"] for r in self.filed()], ["c2"])
+        self.assertEqual(self.standings()["c1"], "checked")
+        code, out = self.file([reading("c3", date=check.utc_today().isoformat())])
+        self.assertEqual((code, out["filed"], out["refused"]), (0, 1, []))
 
     def test_the_report_holds_no_text_of_a_reading(self):
         _, text = self.run_main(

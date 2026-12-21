@@ -239,8 +239,8 @@ format's own transition (`claims_reduce` `read`), as the nightly merge counts a 
 one that agrees makes a `checked` claim `corroborated` and one that disagrees makes it `contested`
 at once; the reading is appended to its readings file and the claims file is written when a
 standing changed. A round's second reading of a claim is dropped; a reading of no bank claim, of
-a `withdrawn` or `lapsed` one, or from the round that wrote the claim is refused and reported, and
-not written. No session copies a reading into `readings/` or edits a standing by hand. An audit's
+a `withdrawn` or `lapsed` one, from the round that wrote the claim, or dated after today (UTC) is
+refused and reported, and not written. No session copies a reading into `readings/` or edits a standing by hand. An audit's
 reading counts as any round's reading does (the audit's round is a hash of the run's name).
 Without `--readings` the command applies the readings already in `readings/` that a standing does
 not show, and nothing else.

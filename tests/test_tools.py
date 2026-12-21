@@ -116,6 +116,23 @@ class Bank(unittest.TestCase):
         self.assertEqual(out["problems"], [])
 
 
+class WriteBank(Bank):
+    def test_a_readings_file_without_a_last_line_end_keeps_its_lines_apart(self):
+        # a reading appended to a file whose last line has no line end joined the two (#700)
+        rel = "readings/RHEUM/RHEUM-01b.jsonl"
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path))
+        held = reading("b2", R1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(held))
+        bank, order, _ = B.read_bank(self.root)
+        new = reading("b2", R2, "disagree")
+        B.write_bank(bank, order, set(), [new], self.root)
+        self.assertEqual(self.lines(rel), [held, new])
+        B.write_bank(bank, order, set(), [new], self.root)  # a file that ends a line: as it was
+        self.assertEqual(self.lines(rel), [held, new, new])
+
+
 class Submissions(Bank):
     def test_claims_and_readings_are_filed_and_a_second_reading_dropped(self):
         sub = submission(
