@@ -774,6 +774,120 @@ class Signatures(Bank):
                 self.assertNotIn("private", text.lower().replace("private or", ""), name)
 
 
+class DeckSignatures(Bank):
+    """clinical-cme#757: what the owner signed on the back of a card in his own flashcard deck."""
+
+    def on_card(self, n, cid="b1", action="sign", at="2026-12-15T09:00:00.500Z", **fields):
+        b = self.claims().get(cid, {})
+        seen = {k: b.get(k) for k in merge_inbox.SEEN_FIELDS}
+        return signature(n, cid, action, at=at, **dict({"seen": seen, "fact": "w/x/y"}, **fields))
+
+    def deck(self, sigs, page=(), at="2026-12-16T02:00:00Z", **deck):
+        doc = dict({"audience": "owner", "read": at, "state": None, "signatures": sigs}, **deck)
+        dump = {"signatures": list(page), "deck": doc}
+        return merge_inbox.merge(dump, root=self.root, resolver=resolver, at=at)
+
+    def test_a_signature_on_a_card_reaches_the_bank_as_one_on_the_signing_page(self):
+        out, refusals = self.deck([self.on_card(1)])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        b1 = self.claims()["b1"]
+        self.assertEqual((b1["standing"], b1["signed"]), ("signed", "2026-12-15"))
+        self.assertEqual(out["signatures"], ["deck-signatures/g1"])
+        self.assertEqual(out["deck_state"], {"merged": "2026-12-16T02:00:00Z", "refused": {}})
+
+    def test_a_deck_that_others_may_open_signs_nothing(self):
+        for deck in (
+            {"audience": "org"},
+            {"audience": None},
+            {"read": None},
+            {"state": []},
+            {"state": {"merged": "soon"}},
+        ):
+            out, refusals = self.deck([self.on_card(1, who="owner")], **deck)
+            self.assertIsNone(out["deck_state"], deck)
+            self.assertEqual([r["submission"] for r in refusals], ["deck-signatures"])
+            self.assertEqual(self.claims()["b1"]["standing"], "checked")
+        out, _ = self.merge()
+        self.assertNotIn("deck_state", out)
+
+    def test_only_what_was_made_since_the_last_merge_and_by_the_read(self):
+        state = {"read": "2026-12-15T10:00:00Z", "merged": "2026-12-15T09:00:00Z"}
+        sigs = [
+            self.on_card(1),  # in the second of the last merge: in the bank already
+            self.on_card(2, "b2", at="2026-12-16T02:00:01.000Z"),  # the page still offers its undo
+        ]
+        out, refusals = self.deck(sigs, state=state)
+        self.assertEqual((out["signatures"], refusals), ([], []))
+        # read by a preparation meanwhile, but not merged: merged now
+        out, _ = self.deck([self.on_card(3, at="2026-12-15T09:00:01.000Z")], state=state)
+        self.assertEqual(out["signed"], 1)
+
+    def test_a_claim_changed_since_the_card_was_written_is_not_signed(self):
+        old = dict(self.on_card(1)["data"]["seen"], statement="Widgets are tuned once a month.")
+        sigs = [
+            self.on_card(1, seen=old),
+            self.on_card(2, seen=None),
+            self.on_card(3, action="edit", edit={"locator": "Table 9"}, sign=True, seen=old),
+            self.on_card(4, "nope"),
+        ]
+        out, refusals = self.deck(sigs)
+        self.assertEqual(self.claims()["b1"]["standing"], "checked")
+        why = {k: v["why"] for k, v in out["deck_state"]["refused"].items()}
+        self.assertEqual(why, {"g1": "changed", "g2": "changed", "g3": "changed", "g4": "other"})
+        self.assertEqual(len(refusals), 4)
+        # edited before he signed the old words: refused, not taken for a later edit
+        words = {"statement": "Widgets are tuned twice a week."}
+        page = [
+            signature(6, "b2", "edit", at="2026-12-15T07:00:00Z", edit=words, sign=False),
+            signature(7, "nope", "sign"),
+        ]
+        out, _ = self.deck([self.on_card(8, "b2")], page)
+        self.assertEqual(list(out["deck_state"]["refused"]), ["g8"])
+        self.assertEqual(out["deck_state"]["refused"]["g8"]["why"], "changed")
+        out, _ = self.deck([self.on_card(5, action="dispute", note="No.", seen=old)])
+        self.assertEqual(self.claims()["b1"]["standing"], "contested")  # it only holds back
+
+    def test_the_later_entry_stands_whichever_page_holds_it(self):
+        early, late = "2026-12-15T09:00:00.000Z", "2026-12-15T10:00:00.000Z"
+        no = {"note": "Another value."}
+        self.deck([self.on_card(1, at=late)], [signature(2, "b1", "dispute", at=early, **no)])
+        self.assertEqual(self.claims()["b1"]["standing"], "signed")
+        self.deck([self.on_card(3, "b2", at=early)], [signature(4, "b2", "dispute", at=late, **no)])
+        self.assertEqual(self.claims()["b2"]["standing"], "contested")
+
+    def test_entries_merged_twice_change_nothing_and_are_not_refused(self):
+        words = {"statement": "Widgets are tuned twice a week."}
+        sigs = [
+            self.on_card(1, at="2026-12-15T08:00:00.000Z"),
+            self.on_card(2, action="edit", edit=words, sign=True),
+        ]
+        self.deck(sigs)
+        first = self.claims()
+        self.assertEqual(first["b1"]["statement"], words["statement"])
+        out, refusals = self.deck(sigs)  # deck/signing could not be written the night before
+        self.assertEqual((out["superseded"], refusals), (2, []))
+        self.assertEqual(out["deck_state"]["refused"], {})
+        self.assertEqual(self.claims(), first)
+
+    def test_the_command_writes_the_decks_next_state(self):
+        out = os.path.join(self.root, "deck.json")
+        dump = os.path.join(self.root, "dump.json")
+        for deck, there in (
+            ({"audience": "org", "signatures": []}, False),
+            ({"audience": "owner", "read": AT, "signatures": []}, True),
+        ):
+            with open(dump, "w", encoding="utf-8") as fh:
+                json.dump({"deck": deck}, fh)
+            with contextlib.redirect_stdout(io.StringIO()):
+                merge_inbox.main(
+                    [dump, "--root", self.root, "--no-resolve", "--deck-state-out", out]
+                )
+            self.assertEqual(os.path.exists(out), there)
+        with open(out, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), {"merged": AT, "refused": {}})
+
+
 class Demote(Bank):
     def test_three_later_disagreements_demote_a_signed_claim(self):
         self.write(

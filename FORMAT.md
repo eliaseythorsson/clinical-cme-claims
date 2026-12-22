@@ -198,7 +198,9 @@ ending in one pull request merged when the checks pass:
 submission's `round`; readings, a round's second reading of a claim dropped) and the signing
 page's signatures (sign, withdraw, dispute, edit, and a comment: public, since the signing page
 keeps a private one in its own `private` collection, which the job never reads; a note on a
-sign, withdraw or dispute is not merged; nothing else of a signature is read; a submitter's 300 a
+sign, withdraw or dispute is not merged; nothing else of a signature is read; those the owner made on
+the cards of his own flashcard deck are merged with them in the order of their times, a sign or an
+edit only while the claim still says what the card showed, clinical-cme#757; a submitter's 300 a
 day counted by the database's time, never the submission's own), runs the check over the whole bank, and writes one refusal for each
 thing it refused. Beyond `check.py`, it resolves each source's host (DNS, in the job only) and
 refuses a claim whose host does not resolve or resolves to a private, loopback, link-local or
