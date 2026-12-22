@@ -111,11 +111,11 @@ class Rates(Base):
         self.assertEqual((code, self.snapshot()), (0, before))  # it writes nothing
         dose, cut = out["kinds"]["dose"], out["kinds"]["threshold"]
         self.assertEqual((dose["read"], dose["differs"], dose["rate"]), (10, 1, 10.0))
-        self.assertEqual((dose["agree"], dose["disagree"], dose["enough"]), (9, 1, False))
+        self.assertEqual((dose["agree"], dose["disagree"], dose["enough_read"]), (9, 1, False))
         self.assertEqual(dose["interval"], [0.3, 44.5])  # the exact interval of 1 in 10
-        self.assertEqual((cut["read"], cut["differs"], cut["enough"]), (72, 2, True))
+        self.assertEqual((cut["read"], cut["differs"], cut["enough_read"]), (72, 2, True))
         self.assertEqual(out["dose_and_threshold"]["read"], 82)
-        self.assertEqual((out["all"]["read"], out["all"]["differs"]), (86, 3))
+        self.assertEqual((out["as_read"]["read"], out["as_read"]["differs"]), (86, 3))
         self.assertEqual(out["kinds"]["mechanism"]["interval"], None)
         self.assertIn("too few to say", out["lines"][0])
         self.assertNotIn("too few", out["lines"][1])
@@ -133,12 +133,83 @@ class Rates(Base):
         self.assertEqual((got["read"], got["differs"]), (2, 1))
         self.assertEqual((got["agree"], got["disagree"]), (3, 1))
 
-    def test_a_reading_of_no_claim_in_the_bank_is_not_counted(self):
-        self.fill(("dose", 1, 0))
-        row = {"claim": "dose-0", "point": "RHEUM-01a", "round": "c" * 16, "date": "2026-12-15"}
+    def add(self, rel, *rows):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_a_disagreement_never_goes_missing_unsaid(self):
+        # a line the check refuses, or a reading of no claim: no figure at all, and why
+        row = {"point": "RHEUM-01b", "round": "c" * 16, "date": "2026-12-15"}
         row.update(verdict="disagree", says="Widgets are tuned daily.")
-        self.write("readings/RHEUM/RHEUM-01a.jsonl", [row])
-        self.assertEqual(audit.rates(self.root)["kinds"]["dose"]["disagree"], 0)
+        for bad in ({**row, "claim": "dose-0", "says": "w" * 600}, {**row, "claim": "gone"}):
+            self.fill(("dose", 1, 0))
+            self.assertEqual(self.run_main("rates")[0], 0)
+            self.add("readings/RHEUM/RHEUM-01b.jsonl", bad)
+            with self.assertRaisesRegex(ValueError, "a disagreement may be missing"):
+                audit.rates(self.root)
+            self.assertEqual(self.run_main("rates"), (2, ""))
+        # set aside: counted and said
+        self.fill(("dose", 1, 0))
+        self.assertNotIn("quarantine", " ".join(audit.rates(self.root)["lines"]))
+        self.add("quarantine/readings/RHEUM/RHEUM-01b.jsonl", {**row, "claim": "dose-0"})
+        out = audit.rates(self.root)
+        self.assertEqual(out["quarantined_readings"], 1)
+        self.assertIn("1 readings are set aside in quarantine/", out["lines"][-1])
+
+    def test_a_physicians_withdrawal_or_edit_after_the_reading_is_shown_beside_the_rate(self):
+        self.fill(("dose", 4, 0))
+        path = "claims/RHEUM/RHEUM-01b.jsonl"
+        rows = [claim("dose-%d" % i, "dose", standing="corroborated") for i in range(4)]
+        rows[0]["standing"] = "withdrawn"
+        old = {"statement": "Widgets are tuned twice a week."}
+        rows[1].update(standing="checked", history=[{"at": "2026-12-15T09:00:00Z", **old}])
+        rows[2]["history"] = [{"at": "2026-12-13", **old}]  # before it was read
+        self.write(path, rows)
+        out = audit.rates(self.root)
+        got = out["kinds"]["dose"]
+        self.assertEqual((got["withdrawn_after"], got["edited_after"]), (1, 1))
+        self.assertEqual((got["read"], got["differs"], got["agree"]), (4, 0, 4))
+        self.assertIn("1 later withdrawn by a physician", out["lines"][0])
+        self.assertIn("1 later edited by a physician (not counted as an error)", out["lines"][0])
+        self.assertNotIn("later", out["lines"][3])
+        self.assertNotIn("later", out["lines"][1] + self.clean_line())
+
+    def clean_line(self):
+        self.fill(("dose", 1, 0))
+        return audit.rates(self.root)["lines"][0]
+
+    def test_an_edit_between_two_readings_is_an_edit_after_the_first(self):
+        self.fill(("dose", 1, 0))
+        row = {"claim": "dose-0", "point": "RHEUM-01b", "verdict": "agree"}
+        self.add("readings/RHEUM/RHEUM-01b.jsonl", {**row, "round": "c" * 16, "date": "2026-12-20"})
+        edit = {"at": "2026-12-16", "statement": "Widgets are tuned twice a week."}
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [{**claim("dose-0", "dose"), "history": [edit]}])
+        self.assertEqual(audit.rates(self.root)["kinds"]["dose"]["edited_after"], 1)
+
+    def test_the_figure_says_whose_claims_were_read(self):
+        self.fill(("dose", 2, 0), ("mechanism", 1, 0))
+        rows = [claim("dose-0", "dose"), claim("dose-1", "dose"), claim("mechanism-0", "mechanism")]
+        rows = [{**r, "standing": "corroborated"} for r in rows]
+        for r in rows[:2]:
+            r["origin"] = "library"
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows + [claim("dose-9", "dose")])
+        out = audit.rates(self.root)
+        self.assertEqual(out["kinds"]["dose"]["origin"], {"round": 0, "library": 2})
+        self.assertEqual(out["bank_origin"], {"round": 2, "library": 2})
+        by = {x.split(":")[0]: x for x in out["lines"] if x.startswith("origin ")}
+        self.assertIn("1 of the bank's 2 claims read (doses and thresholds: 0)", by["origin round"])
+        self.assertIn("say nothing of these", by["origin round"])
+        self.assertNotIn("say nothing", by["origin library"])
+
+    def test_enough_read_is_never_worded_as_safe_and_the_total_is_not_the_banks_rate(self):
+        self.fill(("dose", audit.RATE_MIN, 1))
+        out = audit.rates(self.root)
+        self.assertTrue(out["kinds"]["dose"]["enough_read"])
+        self.assertEqual(out["kinds"]["dose"]["interval"][1], 7.5)
+        self.assertIn("up to 7.5% wrong is not ruled out", out["lines"][0])
+        self.assertTrue(any("not the bank's own rate" in x for x in out["lines"]))
 
     def test_the_interval_is_exact_and_72_clean_claims_rule_out_five_percent(self):
         self.assertLess(audit.interval(0, audit.RATE_MIN)[1], 0.05)
@@ -186,8 +257,6 @@ class Sample(Base):
             {"dose": 2, "mechanism": 1, "recommendation": 1, "threshold": 2},
         )
         self.assertEqual(self.draw(4)["by_kind"], dict.fromkeys(self.draw(20)["by_kind"], 1))
-        sizes = {"dose": 8, "mechanism": 2, "recommendation": 40, "threshold": 20}
-        self.assertEqual(audit.allocate(sizes, 3, ("dose",)), audit.allocate(sizes, 3))
         self.assertEqual(len(self.draw(500)["claims"]), 70)
         # four doses read, long ago: with four enough, the doses go back to their share
         base = {"point": "RHEUM-01b", "verdict": "agree", "date": "2026-01-01"}
@@ -233,6 +302,18 @@ class Sample(Base):
     def test_the_sample_keeps_its_size_when_the_other_kinds_are_few(self):
         sizes = {"dose": 100, "threshold": 100, "recommendation": 1}
         self.assertEqual(sum(audit.allocate(sizes, 20, ("dose", "threshold")).values()), 20)
+        sizes = {"dose": 30, "threshold": 300, "recommendation": 1}  # the dose keeps its boost
+        got = audit.allocate(sizes, 50, ("dose", "threshold"))
+        self.assertEqual((got["dose"], got["recommendation"], sum(got.values())), (20, 1, 50))
+        self.assertEqual(audit.allocate(sizes, 999, ("dose", "threshold")), sizes)
+
+    def test_a_sample_smaller_than_the_kinds_takes_a_boosted_kind_first(self):
+        sizes = {"dose": 8, "mechanism": 2, "recommendation": 40, "threshold": 20}
+        for n in (1, 2, 3):
+            got = audit.allocate(sizes, n, ("dose", "threshold"))
+            self.assertEqual(sum(got.values()), n)
+            if n > 1:
+                self.assertEqual((got["dose"], got["threshold"]), (1, 1))
 
     def test_the_same_seed_gives_the_same_sample_and_another_seed_another(self):
         ids = lambda o: [c["id"] for c in o["claims"]]  # noqa: E731 -- a one-line test helper

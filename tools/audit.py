@@ -45,11 +45,18 @@ file that cannot be read or a bank that is not clean.
 reading in `readings/`; it writes nothing. It counts claims, not readings (two readings of one
 claim are not two tests): `read` the claims with a reading, `differs` those of them with at least
 one that disagrees, `agree` and `disagree` the readings themselves, `rate` and `interval` (percent)
-the share that differs and its exact 95% interval (Clopper-Pearson), and `enough`: false while
-fewer than RATE_MIN claims are read. `kinds` holds one entry a kind, `dose_and_threshold` the two
-together, `all` every kind, and `lines` the same as one line each for a report. A claim that no
-reader could find on its page has no reading and is not counted, and a round reads a contested
-claim every time, so the figure is what the readings show, not a measured truth.
+the share that differs and its exact 95% interval (Clopper-Pearson), and `enough_read`: false while
+fewer than RATE_MIN claims are read. True says only that enough were read for the interval to be
+worth reading, never that the kind is safe: one wrong of 72 leaves up to 7.5%. `withdrawn_after` and
+`edited_after` are the read claims a physician then withdrew or edited, whatever the reader said:
+beside the rate, not in it. `origin` counts the claims read by who wrote them: `library` (written
+from the library's text, which the audit's reader reads too) or `round` (read on the web by a
+round); a figure from one says nothing of the other, and `bank_origin` is how many the bank holds of
+each. `kinds` holds one entry a kind, `dose_and_threshold` the two together, `as_read` every claim
+read (not the bank's own rate, since `sample` takes more doses and thresholds than their share),
+`quarantined_readings` the readings set aside and so not counted, and `lines` the same as one line
+each for a report. A claim that no reader could find on its page has no reading and is not counted. A
+bank the check refuses is refused (exit 2): a disagreement could be on the refused line.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed. It has two sources, and this command reads both itself, so no session
@@ -125,21 +132,23 @@ BOOST_SHARE = 0.4  # of the sample, for each boosted kind that has too few claim
 def allocate(sizes, n, boosted=()):
     """{kind: how many}: `n` shared out in proportion to `sizes` ({kind: pool size}), at least one
     of each kind when n allows, never more than a kind has, by the largest remainder (ties by
-    kind name). Each kind of `boosted` gets at least BOOST_SHARE of n (as far as it has them, and
-    one of each kind still comes first); the others share what is left."""
+    kind name). Each kind of `boosted` gets at least BOOST_SHARE of n, as far as it has them and one
+    is left for each other kind (one of each boosted kind comes first when n is smaller than the
+    kinds); the others share what is left, and what they are too few for goes to the boosted."""
     least = 1 if n >= len(sizes) else 0
-    raised = {}
-    if least:
-        few = sorted(set(boosted) & set(sizes))
-        for k in few:
-            room = (n - (len(sizes) - len(few))) // len(few)  # one kept for each other kind
-            share = max(BOOST_SHARE, sizes[k] / sum(sizes.values()))  # never cut below its own
-            raised[k] = min(sizes[k], int(n * share), room)
+    raised, few = {}, sorted(set(boosted) & set(sizes))
+    for k in few:
+        room = max(n - (len(sizes) - len(few)), min(n, len(few))) // len(few)
+        share = max(BOOST_SHARE, sizes[k] / sum(sizes.values()))  # never cut below its own
+        raised[k] = min(sizes[k], max(1, int(n * share)), room)
     if raised:
         others = {k: v for k, v in sizes.items() if k not in raised}
-        left = n - sum(raised.values())
-        if sum(others.values()) >= left:
-            return {**allocate(others, left), **raised}
+        take = allocate(others, n - sum(raised.values())) if others else {}
+        spare = n - sum(raised.values()) - sum(take.values())
+        for k in sorted(raised, key=lambda k: (raised[k] - sizes[k], k)):
+            more = min(spare, sizes[k] - raised[k])
+            raised[k], spare = raised[k] + more, spare - more
+        return {**take, **raised}
     total = sum(sizes.values())
     if n >= total:
         return dict(sizes)
@@ -196,19 +205,38 @@ def read_verdicts(bank, readings):
     return out
 
 
-def _rate(verdicts):
-    """One entry of `rates`: `verdicts` holds one list of verdicts a claim read."""
-    every = [v for vs in verdicts for v in vs]
+def _first_dates(readings):
+    """{(sub-topic, claim id): the date of its first reading}."""
+    out = {}
+    for sub, rows in readings.items():
+        for r in rows:
+            key = (sub, r["claim"])
+            out[key] = min(out.get(key, r["date"]), r["date"])
+    return out
+
+
+def _rate(claims):
+    """One entry of `rates`: `claims` holds (claim, its readings' verdicts, the date of its first
+    reading) for each claim read."""
+    every = [v for _, vs, _ in claims for v in vs]
     out = {
-        "read": len(verdicts),
-        "differs": sum("disagree" in vs for vs in verdicts),
+        "read": len(claims),
+        "differs": sum("disagree" in vs for _, vs, _ in claims),
         "agree": every.count("agree"),
         "disagree": every.count("disagree"),
         "rate": None,
         "interval": None,
-        "enough": len(verdicts) >= RATE_MIN,
+        "enough_read": len(claims) >= RATE_MIN,
+        # what a physician did to a claim that was read: a reading of a withdrawn claim is
+        # refused, so every withdrawal came after it
+        "withdrawn_after": sum(c["standing"] == "withdrawn" for c, _, _ in claims),
+        "edited_after": sum(
+            any(str(h.get("at"))[:10] >= first for h in c.get("history") or [])
+            for c, _, first in claims
+        ),
+        "origin": {o: sum(c["origin"] == o for c, _, _ in claims) for o in check.CLAIM_ORIGINS},
     }
-    if verdicts:
+    if claims:
         out["rate"] = round(100 * out["differs"] / out["read"], 1)
         low, high = interval(out["differs"], out["read"])
         out["interval"] = [round(100 * low, 1), round(100 * high, 1)]
@@ -218,35 +246,94 @@ def _rate(verdicts):
 def _rate_line(name, r):
     if not r["read"]:
         return "%s: no claim read yet" % name
-    return "%s: %d of %d claims read differ (%s%%, 95%% interval %s to %s%%)%s" % (
+    line = "%s: %d of %d claims read differ (%s%%, 95%% interval %s to %s%%)" % (
         name,
         r["differs"],
         r["read"],
         r["rate"],
         r["interval"][0],
         r["interval"][1],
-        "" if r["enough"] else "; too few to say (fewer than %d)" % RATE_MIN,
     )
+    if r["enough_read"]:
+        line += "; up to %s%% wrong is not ruled out" % r["interval"][1]
+    else:
+        line += "; too few to say (fewer than %d)" % RATE_MIN
+    for key, words in (
+        ("withdrawn_after", "later withdrawn by a physician"),
+        ("edited_after", "later edited by a physician (not counted as an error)"),
+    ):
+        if r[key]:
+            line += "; %d %s" % (r[key], words)
+    return line
+
+
+def quarantined_readings(root=B.ROOT):
+    """How many readings are set aside under quarantine/ (tools/quarantine.py), counted in lines."""
+    top, n = os.path.join(root, "quarantine", check.BANK_READINGS_FOLDER), 0
+    for folder, _, names in os.walk(top):
+        for name in names:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as fh:
+                n += sum(1 for line in fh if line.strip())
+    return n
 
 
 def rates(root=B.ROOT, points=None):
-    """How often a later reader disagreed, by kind of claim (the module's text)."""
-    bank, _, readings = B.read_bank(root, points, partial=True)  # writes no bank file
-    verdicts = read_verdicts(bank, readings)
+    """How often a later reader disagreed, by kind of claim (the module's text). BankUnclean when
+    the check refuses a line: a disagreement in it would be missing from the figure."""
+    points = check.load_points() if points is None else points
+    # a standing its readings do not show hides no reading: `file` settles it
+    problems, _ = check.check(_bank_folders(root), points=points, root=root, standings=False)
+    if problems:
+        raise ValueError(
+            "the bank does not check clean (%d problems), so a disagreement may be missing: no "
+            "rate given; the first: %s" % (len(problems), problems[0])
+        )
+    bank, _, readings = B.read_bank(root, points)
+    verdicts, first = read_verdicts(bank, readings), _first_dates(readings)
     kinds = {k: [] for k in check.CLAIM_KINDS}
     for c in bank["claims"]:
         if c["id"] in verdicts:
-            kinds[c["kind"]].append(verdicts[c["id"]])
+            kinds[c["kind"]].append((c, verdicts[c["id"]], first[(_subtopic(c), c["id"])]))
     out = {
         "kinds": {k: _rate(v) for k, v in kinds.items()},
-        "dose_and_threshold": _rate([vs for k in BOOSTED for vs in kinds[k]]),
-        "all": _rate([vs for v in kinds.values() for vs in v]),
+        "dose_and_threshold": _rate([x for k in BOOSTED for x in kinds[k]]),
+        "as_read": _rate([x for v in kinds.values() for x in v]),
         "enough_at": RATE_MIN,
+        "bank_origin": {
+            o: sum(c["origin"] == o for c in bank["claims"]) for o in check.CLAIM_ORIGINS
+        },
+        "quarantined_readings": quarantined_readings(root),
     }
+    pair = out["dose_and_threshold"]
     out["lines"] = [_rate_line(k, out["kinds"][k]) for k in BOOSTED]
-    out["lines"].append(_rate_line("dose and threshold together", out["dose_and_threshold"]))
+    out["lines"].append(_rate_line("dose and threshold together", pair))
     out["lines"] += [_rate_line(k, v) for k, v in out["kinds"].items() if k not in BOOSTED]
-    out["lines"].append(_rate_line("every kind", out["all"]))
+    out["lines"].append(
+        _rate_line(
+            "every claim read (not the bank's own rate: doses and thresholds are sampled above "
+            "their share)",
+            out["as_read"],
+        )
+    )
+    for o in check.CLAIM_ORIGINS:
+        held = out["bank_origin"][o]
+        if held:
+            out["lines"].append(
+                "origin %s: %d of the bank's %d claims read (doses and thresholds: %d)%s"
+                % (
+                    o,
+                    out["as_read"]["origin"][o],
+                    held,
+                    pair["origin"][o],
+                    ""
+                    if pair["origin"][o]
+                    else "; the dose and threshold figures say nothing of these",
+                )
+            )
+    if out["quarantined_readings"]:
+        out["lines"].append(
+            "%d readings are set aside in quarantine/ and not counted" % out["quarantined_readings"]
+        )
     return out
 
 
