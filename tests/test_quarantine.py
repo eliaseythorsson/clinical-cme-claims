@@ -16,9 +16,11 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 
 import bank as B  # noqa: E402 -- tools/ is on the path above
+import candidates as C  # noqa: E402
 import demote  # noqa: E402
 import merge_inbox  # noqa: E402
 import quarantine as Q  # noqa: E402
+from test_candidates import close_sub, finding  # noqa: E402
 from test_tools import AT, R1, R2, R3, R4, Bank, claim, reading, submission  # noqa: E402
 
 import check  # noqa: E402
@@ -128,6 +130,64 @@ class TheMergeGoesOn(Quarantine):
             demote.demote(root=self.root)
         self.merge()
         self.assertEqual(demote.demote(root=self.root)["demoted"], ["b1"])
+
+
+class AnIdSetAside(Quarantine):
+    """clinical-cme#700, point 3: no new claim takes the id of a line that waits to go back."""
+
+    HELD = "quarantine/" + FILE
+
+    def refused(self, refusals):
+        return [r["reason"] for r in refusals if "set aside" in r["reason"]]
+
+    def test_a_new_claim_under_the_id_is_refused_and_the_rest_filed(self):
+        # in the run that sets the line aside, and in a later one; in the same file or another
+        sub = submission(1, R4, claims=[claim("long"), claim("n1")])
+        out, refusals = self.merge([sub])
+        self.assertClean(out)
+        self.assertEqual(out["claims"], 1)
+        (why,) = self.refused(refusals)
+        self.assertIn("claim long", why)
+        self.assertIn(self.HELD, why)
+        out, refusals = self.merge([submission(2, R2, claims=[claim("long", point="RHEUM-01a")])])
+        self.assertClean(out)
+        self.assertEqual((out["claims"], len(self.refused(refusals))), (0, 1))
+        self.assertEqual(sorted(self.claims()), ["b1", "n1"])
+
+    def test_once_the_line_is_back_the_id_is_the_banks_again(self):
+        self.merge([])
+        os.remove(os.path.join(self.root, *self.HELD.split("/")))  # put back by a pull request
+        self.assertEqual(Q.ids_set_aside(self.root), {})  # the log keeps its line, and is not asked
+        out, refusals = self.merge([submission(1, R4, claims=[claim("long")])])
+        self.assertEqual((out["claims"], self.refused(refusals)), (1, []))
+
+    def test_an_id_whose_first_line_stayed_is_passed_over_as_before(self):
+        self.write(FILE, [claim("b1"), claim("b1", statement="Widgets are oiled.")])
+        self.write(READINGS, [])
+        self.merge([])
+        self.assertIn("b1", Q.ids_set_aside(self.root))
+        out, refusals = self.merge([submission(1, R4, claims=[claim("b1")])])
+        self.assertEqual((out["passed_over"], self.refused(refusals)), (1, []))
+
+    def test_a_line_cut_short_still_holds_its_id_and_one_that_names_none_holds_nothing(self):
+        cut = json.dumps(claim("cut"))[:60]
+        self.assertIn('"cut"', cut)
+        self.put(self.HELD, cut + "\n" + "no claim at all\n")
+        self.assertEqual(Q.ids_set_aside(self.root), {"cut": self.HELD})
+
+    def test_a_finding_under_the_id_waits_nowhere_and_is_not_filed(self):
+        fid = finding(1)["id"]
+        self.merge([])
+        self.put(self.HELD, json.dumps(claim(fid, statement=LONG)) + "\n")
+        out, refusals = self.merge([close_sub(1, R1, findings=[finding(1), finding(2)])])
+        self.assertEqual((out["findings"], len(self.refused(refusals))), (1, 1))
+        # one that was waiting before its id was set aside: refused by the weekly file, and kept
+        self.write(C.FINDINGS, [dict(finding(1), round=R1)])
+        verdict = json.dumps({"id": fid, "verdict": "pass", "anchor": "oil the widget first"})
+        out = C.file_verdicts(self.root, verdict, "2026-12-20")
+        self.assertEqual((out["filed"], len(out["refused"])), ([], 1))
+        self.assertIn("set aside", out["refused"][0]["why"])
+        self.assertEqual([f["id"] for f in self.lines(C.FINDINGS)], [fid])
 
 
 class WhatIsSetAside(Quarantine):

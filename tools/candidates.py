@@ -52,6 +52,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import bank as B  # noqa: E402 -- tools/bank.py, beside this file
+import quarantine as Q  # noqa: E402 -- tools/quarantine.py
 from bank import check  # noqa: E402
 
 FOLDER = "candidates"
@@ -151,6 +152,7 @@ def file_verdicts(
     if problems:
         raise ValueError("the candidates do not read clean: %s" % problems[0])
     bank, order, held = B.read_bank(root, points)
+    set_aside = Q.ids_set_aside(root)
     by_id = {f["id"]: f for f in findings}
     out = {"filed": [], "failed": [], "no_point": [], "refused": [], "disputed_read": []}
     done, touched = set(), set()
@@ -188,6 +190,11 @@ def file_verdicts(
         claim = check.claim_from_finding(by_id[fid], checked=date, anchor=anchor, library=library)
         if B.find(bank, fid) is not None:
             out["refused"].append({"line": n, "id": fid, "why": "already a claim of the bank"})
+            continue
+        if fid in set_aside:  # clinical-cme#700: it stays, for the owner
+            why = Q.SET_ASIDE_WHY % ("finding", fid, set_aside[fid])
+            out["refused"].append({"line": n, "id": fid, "why": why})
+            done.discard(fid)
             continue
         before = bank
         bank = check.claims_reduce(
