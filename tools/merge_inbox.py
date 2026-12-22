@@ -238,6 +238,11 @@ def deck_signatures(dump):
             "deck: its database's rules do not keep its signatures to the owner: none is read",
         )
     state = deck.get("state") if isinstance(deck.get("state"), dict) else {}
+    if state.get("setting_up"):
+        return (
+            [],
+            "deck: its set-up for signing was not finished, so none of its signatures is read",
+        )
     since, read, merged = state.get("since"), deck.get("read"), state.get("merged")
     if not check.claim_at_ok(since) or not check.claim_at_ok(read):
         return [], "deck: read, and its state's since, are ISO times"
