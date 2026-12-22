@@ -139,7 +139,8 @@ def allocate(sizes, n, boosted=()):
     raised, few = {}, sorted(set(boosted) & set(sizes))
     for k in few:
         room = max(n - (len(sizes) - len(few)), min(n, len(few))) // len(few)
-        share = max(BOOST_SHARE, sizes[k] / sum(sizes.values()))  # never cut below its own
+        # its own share when that is larger; `room` may still cut it
+        share = max(BOOST_SHARE, sizes[k] / sum(sizes.values()))
         raised[k] = min(sizes[k], max(1, int(n * share)), room)
     if raised:
         others = {k: v for k, v in sizes.items() if k not in raised}
@@ -270,10 +271,19 @@ def _rate_line(name, r):
 def quarantined_readings(root=B.ROOT):
     """How many readings are set aside under quarantine/ (tools/quarantine.py), counted in lines."""
     top, n = os.path.join(root, "quarantine", check.BANK_READINGS_FOLDER), 0
-    for folder, _, names in os.walk(top):
+
+    def stop(e):  # a folder or file not read could hold a disagreement: no figure without it
+        if not (e.filename == top and isinstance(e, FileNotFoundError)):  # no quarantine: none
+            why = "cannot read %s: %s; no rate given" % (e.filename, type(e).__name__)
+            raise ValueError(why) from e
+
+    for folder, _, names in os.walk(top, onerror=stop):
         for name in names:
-            with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as fh:
-                n += sum(1 for line in fh if line.strip())
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as fh:
+                    n += sum(1 for line in fh if line.strip())
+            except OSError as e:
+                stop(e)
     return n
 
 
