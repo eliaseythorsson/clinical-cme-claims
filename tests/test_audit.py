@@ -176,6 +176,36 @@ class Rates(Base):
         self.assertNotIn("later", out["lines"][3])
         self.assertNotIn("later", out["lines"][1] + self.clean_line())
 
+    def test_an_edit_on_the_day_of_the_reading_counts_as_after_it(self):
+        old = {"statement": "Widgets are tuned twice a week."}
+        for at, n in (("2026-12-14T08:00:00Z", 1), ("2026-12-13T23:59:00Z", 0)):
+            self.fill(("dose", 1, 0))  # read on 2026-12-14
+            row = {**claim("dose-0", "dose"), "history": [{"at": at, **old}]}
+            self.write("claims/RHEUM/RHEUM-01b.jsonl", [row])
+            self.assertEqual(audit.rates(self.root)["kinds"]["dose"]["edited_after"], n)
+
+    def test_a_quarantine_that_cannot_be_read_gives_no_figure_and_no_traceback(self):
+        self.fill(("dose", 1, 0))
+        self.add("quarantine/readings/RHEUM/RHEUM-01b.jsonl", {"claim": "dose-0"})
+        real = open
+
+        def refuse(path, *a, **k):
+            if "quarantine" in str(path):
+                raise PermissionError(13, "denied", str(path))
+            return real(path, *a, **k)
+
+        with mock.patch("builtins.open", refuse):
+            self.assertEqual(self.run_main("rates"), (2, ""))
+
+        def walk(top, onerror=None):
+            onerror(PermissionError(13, "denied", str(top)))
+            return iter(())
+
+        with mock.patch.object(audit.os, "walk", walk), self.assertRaisesRegex(
+            ValueError, "no rate given"
+        ):
+            audit.quarantined_readings(self.root)
+
     def clean_line(self):
         self.fill(("dose", 1, 0))
         return audit.rates(self.root)["lines"][0]
