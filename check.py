@@ -601,6 +601,17 @@ def claim_at_key(value):
     return at.isoformat(timespec="microseconds")
 
 
+def claim_ahead(value, now):
+    """Whether a date or a time is more than a day after `now` (a day: a time zone's date may be
+    tomorrow's). A signature of a day to come would keep every reading from counting, and stand
+    over an objection made before that day: the bank and a round's own reading refuse it alike."""
+    at, now = claim_at_key(value), claim_at_key(now)
+    if at is None or now is None:
+        return False
+    day = datetime.date(int(now[:4]), int(now[5:7]), int(now[8:10])) + datetime.timedelta(days=1)
+    return at[:10] > day.isoformat()
+
+
 CLAIM_OBJECTIONS = ("withdraw", "dispute")  # a physician's entries that hold a claim back
 
 
