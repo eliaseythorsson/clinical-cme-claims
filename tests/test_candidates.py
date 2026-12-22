@@ -94,6 +94,46 @@ class Merge(Bank):
         out, _ = self.merge([close_sub(1, R1, findings=[finding(2)])])
         self.assertTrue(any(C.FINDINGS in p and "anchor" in p for p in out["problems"]))
 
+    def test_one_close_in_two_documents_or_a_claim_disputed_twice_is_held_once(self):
+        # held twice, the line failed the check and stopped every merge after it
+        twice = [disputed("b2", R1), disputed("b2", R1, "both_defensible")]
+        subs = [
+            close_sub(1, R1, findings=[finding(1)], disputes=twice),
+            close_sub(
+                2, R1, findings=[finding(1)], disputes=[disputed("b2", R1), disputed("b1", R1)]
+            ),
+        ]
+        out, _ = self.merge(subs)
+        self.assertClean(out)
+        self.assertEqual((out["findings"], out["disputed"]), (1, 2))
+        self.assertEqual(self.lines(C.DISPUTED), [disputed("b2", R1), disputed("b1", R1)])
+        self.assertClean(self.merge()[0])
+
+    def test_a_candidates_line_that_is_not_json_is_named_and_the_run_still_reports(self):
+        # it raised after the bank was written, so the job had no refusals and no summary
+        path = os.path.join(self.root, *C.FINDINGS.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n{cut off\n")
+        out, refusals = self.merge(
+            [submission(1, R1, readings=[reading("b2", R1), reading("zz", R1)])]
+        )
+        self.assertEqual(len(refusals), 1)
+        self.assertTrue(any("line 2" in p and "not JSON" in p for p in out["problems"]), out)
+
+    def test_a_date_to_come_becomes_the_runs_day(self):
+        sub = close_sub(
+            1,
+            R1,
+            findings=[finding(1, date="2027-06-01")],
+            disputes=[dict(disputed("b2", R1), date="2027-06-01")],
+        )
+        out, refusals = self.merge([sub])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        dates = [x["date"] for x in self.lines(C.FINDINGS) + self.lines(C.DISPUTED)]
+        self.assertEqual(dates, ["2026-12-15"] * 2)
+
     def test_a_finding_whose_host_is_private_is_refused(self):
         sub = close_sub(1, R1, findings=[finding(1, url="https://intranet-mirror.example.com/x")])
         out, refusals = self.merge([sub])

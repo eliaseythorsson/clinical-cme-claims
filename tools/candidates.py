@@ -62,10 +62,17 @@ VERDICTS = ("pass", "fail")
 
 
 def _lines(path):
-    if not os.path.isfile(path):
-        return []
-    with open(path, encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+    """[(line number, what the line holds, or None when it is not JSON)] of a file."""
+    out = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for n, line in enumerate(fh, 1):
+                if line.strip():
+                    try:
+                        out.append((n, json.loads(line)))
+                    except ValueError:
+                        out.append((n, None))
+    return out
 
 
 def read(root=B.ROOT, points=None):
@@ -76,8 +83,8 @@ def read(root=B.ROOT, points=None):
         (DISPUTED, disputed, check.claim_disputed_problems, lambda x: (x["claim"], x["round"])),
     ):
         seen = set()
-        for n, line in enumerate(_lines(os.path.join(root, rel)), 1):
-            found = test(line, points=points)
+        for n, line in _lines(os.path.join(root, rel)):
+            found = ["not JSON"] if line is None else test(line, points=points)
             if not found and key(line) in seen:
                 found = ["held twice"]
             if found:
@@ -108,12 +115,21 @@ def write(root, findings, disputed):
 
 def add(root, findings=(), disputed=(), points=None):
     """The nightly merge's: append new findings (by id) and disputed entries (by claim and round)
-    to what the files hold. Returns (the counts added, the paths written)."""
+    to what the files hold, each once: a close sent twice, or a claim disputed twice in a round,
+    comes as two in one run, and a line held twice is a fault that would stop every merge after.
+    Returns (the counts added, the paths written)."""
     held_f, held_d, _ = read(root, points)
     ids = {f["id"] for f in held_f}
     keys = {(d["claim"], d["round"]) for d in held_d}
-    new_f = [f for f in findings if f["id"] not in ids]
-    new_d = [d for d in disputed if (d["claim"], d["round"]) not in keys]
+    new_f, new_d = [], []
+    for f in findings:
+        if f["id"] not in ids:
+            ids.add(f["id"])
+            new_f.append(f)
+    for d in disputed:
+        if (d["claim"], d["round"]) not in keys:
+            keys.add((d["claim"], d["round"]))
+            new_d.append(d)
     if not (new_f or new_d):
         return {"findings": 0, "disputed": 0}, []
     return (
