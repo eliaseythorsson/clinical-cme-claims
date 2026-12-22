@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """The weekly audit (eliaseythorsson/clinical-cme#457, spec #454). Standard library only, Python
-3.8+. Three commands; all print ids and counts, never a claim's text.
+3.8+. Four commands; all print ids and counts, never a claim's text.
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8]
                                   [--date YYYY-MM-DD]
     python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws a random sample of the bank's claims for a reader to check against their source.
 The sample is stratified by `kind` (each kind in proportion to its share of the pool, and at least
-one of every kind present when `n` allows), and it is the same for the same bank, seed and date.
+one of every kind present when `n` allows), and it is the same for the same bank, seed and date. Until
+RATE_MIN claims of it have been read, a dose and a threshold each get at least BOOST_SHARE of the
+sample instead (20 of 50; the size stays `n`), so that `rates` can say something of them soon
+(clinical-cme#756); with enough read, each goes back to its share of the pool.
 The pool leaves out claims that are `withdrawn` or `lapsed` and claims that have a reading in
 `readings/` dated within the last `--exclude-weeks` weeks before `--date` (default: today). The
 line printed is a JSON object: `sampled`, `by_kind`, `pool`, `excluded_recent` and `ids`. FILE is
@@ -36,6 +40,16 @@ changed), `written`, `problems`. With `--dry-run` nothing is written. A bank tha
 clean before the change, a standing its readings do not show apart, is refused and nothing is
 written. Exit 0 when the bank checks clean after the change, 1 when it does not, 2 for a readings
 file that cannot be read or a bank that is not clean.
+
+`rates` reports how often a later reader disagreed, by kind of claim (clinical-cme#756), from every
+reading in `readings/`; it writes nothing. It counts claims, not readings (two readings of one
+claim are not two tests): `read` the claims with a reading, `differs` those of them with at least
+one that disagrees, `agree` and `disagree` the readings themselves, `rate` and `interval` (percent)
+the share that differs and its exact 95% interval (Clopper-Pearson), and `enough`: false while
+fewer than RATE_MIN claims are read. `kinds` holds one entry a kind, `dose_and_threshold` the two
+together, `all` every kind, and `lines` the same as one line each for a report. A claim that no
+reader could find on its page has no reading and is not counted, and a round reads a contested
+claim every time, so the figure is what the readings show, not a measured truth.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed. It has two sources, and this command reads both itself, so no session
@@ -78,6 +92,7 @@ read refuses."""
 import argparse
 import datetime
 import json
+import math
 import os
 import random
 import sys
@@ -99,14 +114,35 @@ def parse_date(text):
         raise ValueError("%r is not a date YYYY-MM-DD" % (text,)) from None
 
 
-def allocate(sizes, n):
+# With no reading that disagrees among 72 claims, the exact 95% interval ends just under 5%, the
+# share of faults at which the passage pass stops a batch; with fewer it cannot rule that out,
+# however well the readings went. So below this a rate is "too few to say".
+RATE_MIN = 72
+BOOSTED = ("dose", "threshold")  # the kinds whose own rate the owner decides on (clinical-cme#756)
+BOOST_SHARE = 0.4  # of the sample, for each boosted kind that has too few claims read
+
+
+def allocate(sizes, n, boosted=()):
     """{kind: how many}: `n` shared out in proportion to `sizes` ({kind: pool size}), at least one
     of each kind when n allows, never more than a kind has, by the largest remainder (ties by
-    kind name)."""
+    kind name). Each kind of `boosted` gets at least BOOST_SHARE of n (as far as it has them, and
+    one of each kind still comes first); the others share what is left."""
+    least = 1 if n >= len(sizes) else 0
+    raised = {}
+    if least:
+        few = sorted(set(boosted) & set(sizes))
+        for k in few:
+            room = (n - (len(sizes) - len(few))) // len(few)  # one kept for each other kind
+            share = max(BOOST_SHARE, sizes[k] / sum(sizes.values()))  # never cut below its own
+            raised[k] = min(sizes[k], int(n * share), room)
+    if raised:
+        others = {k: v for k, v in sizes.items() if k not in raised}
+        left = n - sum(raised.values())
+        if sum(others.values()) >= left:
+            return {**allocate(others, left), **raised}
     total = sum(sizes.values())
     if n >= total:
         return dict(sizes)
-    least = 1 if n >= len(sizes) else 0
     ideal = {k: n * v / total for k, v in sizes.items()}
     take = {k: min(sizes[k], max(least, int(ideal[k]))) for k in sizes}
     while sum(take.values()) > n:
@@ -116,6 +152,102 @@ def allocate(sizes, n):
         k = max((k for k in take if take[k] < sizes[k]), key=lambda k: (ideal[k] - take[k], k))
         take[k] += 1
     return take
+
+
+def interval(k, n, level=0.95):
+    """The exact (Clopper-Pearson) interval of a share, `k` of `n`, as (low, high) from 0 to 1."""
+
+    def at_most(k, p):  # P(X <= k), X binomial(n, p)
+        ways = math.lgamma(n + 1)  # by logarithms: a large bank's counts overflow a float
+        return sum(
+            math.exp(
+                ways
+                - math.lgamma(i + 1)
+                - math.lgamma(n - i + 1)
+                + i * math.log(p)
+                + (n - i) * math.log(1 - p)
+            )
+            for i in range(k + 1)
+        )
+
+    def solve(k, tail):  # the p at which P(X <= k) is `tail`; it falls as p grows
+        low, high = 0.0, 1.0
+        for _ in range(60):
+            mid = (low + high) / 2
+            low, high = (mid, high) if at_most(k, mid) > tail else (low, mid)
+        return (low + high) / 2
+
+    tail = (1 - level) / 2
+    return (
+        0.0 if k == 0 else solve(k - 1, 1 - tail),
+        1.0 if k == n else solve(k, tail),
+    )
+
+
+def read_verdicts(bank, readings):
+    """{claim id: [its readings' verdicts]} for the claims of `bank` with a reading in `readings`
+    ({sub-topic: [reading]})."""
+    held = {(_subtopic(c), c["id"]) for c in bank["claims"]}
+    out = {}
+    for sub, rows in readings.items():
+        for r in rows:
+            if (sub, r["claim"]) in held:
+                out.setdefault(r["claim"], []).append(r["verdict"])
+    return out
+
+
+def _rate(verdicts):
+    """One entry of `rates`: `verdicts` holds one list of verdicts a claim read."""
+    every = [v for vs in verdicts for v in vs]
+    out = {
+        "read": len(verdicts),
+        "differs": sum("disagree" in vs for vs in verdicts),
+        "agree": every.count("agree"),
+        "disagree": every.count("disagree"),
+        "rate": None,
+        "interval": None,
+        "enough": len(verdicts) >= RATE_MIN,
+    }
+    if verdicts:
+        out["rate"] = round(100 * out["differs"] / out["read"], 1)
+        low, high = interval(out["differs"], out["read"])
+        out["interval"] = [round(100 * low, 1), round(100 * high, 1)]
+    return out
+
+
+def _rate_line(name, r):
+    if not r["read"]:
+        return "%s: no claim read yet" % name
+    return "%s: %d of %d claims read differ (%s%%, 95%% interval %s to %s%%)%s" % (
+        name,
+        r["differs"],
+        r["read"],
+        r["rate"],
+        r["interval"][0],
+        r["interval"][1],
+        "" if r["enough"] else "; too few to say (fewer than %d)" % RATE_MIN,
+    )
+
+
+def rates(root=B.ROOT, points=None):
+    """How often a later reader disagreed, by kind of claim (the module's text)."""
+    bank, _, readings = B.read_bank(root, points, partial=True)  # writes no bank file
+    verdicts = read_verdicts(bank, readings)
+    kinds = {k: [] for k in check.CLAIM_KINDS}
+    for c in bank["claims"]:
+        if c["id"] in verdicts:
+            kinds[c["kind"]].append(verdicts[c["id"]])
+    out = {
+        "kinds": {k: _rate(v) for k, v in kinds.items()},
+        "dose_and_threshold": _rate([vs for k in BOOSTED for vs in kinds[k]]),
+        "all": _rate([vs for v in kinds.values() for vs in v]),
+        "enough_at": RATE_MIN,
+    }
+    out["lines"] = [_rate_line(k, out["kinds"][k]) for k in BOOSTED]
+    out["lines"].append(_rate_line("dose and threshold together", out["dose_and_threshold"]))
+    out["lines"] += [_rate_line(k, v) for k, v in out["kinds"].items() if k not in BOOSTED]
+    out["lines"].append(_rate_line("every kind", out["all"]))
+    return out
 
 
 def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None):
@@ -139,7 +271,10 @@ def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None
             continue
         pool.setdefault(c["kind"], []).append(c)
     rng = random.Random("clinical-cme-claims audit " + str(seed))
-    take = allocate({k: len(v) for k, v in pool.items()}, n)
+    done = read_verdicts(bank, readings)
+    count = {k: sum(c["kind"] == k and c["id"] in done for c in bank["claims"]) for k in BOOSTED}
+    short = [k for k in BOOSTED if count[k] < RATE_MIN]  # too few read to say how often it is wrong
+    take = allocate({k: len(v) for k, v in pool.items()}, n, short)
     chosen = []
     for kind in sorted(pool):
         rows = sorted(pool[kind], key=lambda c: (str(c["point"]), c["id"]))
@@ -429,7 +564,7 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="The weekly audit: sample, file and lapse.")
+    parser = argparse.ArgumentParser(description="The weekly audit: sample, file, rates and lapse.")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("sample", help="a stratified random sample of claims to read again")
@@ -441,6 +576,7 @@ def main(argv=None):
     f = sub.add_parser("file", help="file the readings that came back, through the reducer")
     f.add_argument("--readings", help="a file of readings, one a line (default: none new)")
     f.add_argument("--dry-run", action="store_true")
+    sub.add_parser("rates", help="how often a later reader disagreed, by kind of claim")
     p = sub.add_parser("lapse", help="lapse the claims of superseded guideline editions")
     p.add_argument("--successors", help="default: successors.json at the bank's root")
     p.add_argument("--checks", help="clinical-cme's templates/guideline_checks.json")
@@ -465,6 +601,9 @@ def main(argv=None):
                 json.dump({**printed, "claims": out["claims"]}, fh, ensure_ascii=False, indent=1)
                 fh.write("\n")
             print(json.dumps(printed))
+            return 0
+        if args.command == "rates":
+            print(json.dumps(rates(args.root), indent=1))
             return 0
         if args.command == "file":
             text = None

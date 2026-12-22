@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -77,6 +78,78 @@ class Base(unittest.TestCase):
         return code, buf.getvalue()
 
 
+class Rates(Base):
+    """clinical-cme#756: agree and disagree by kind of claim, with n and an interval."""
+
+    def fill(self, *rows):
+        self.write(
+            "claims/RHEUM/RHEUM-01b.jsonl",
+            [claim("%s-%d" % (k, i), k) for k, n, _ in rows for i in range(n)],
+        )
+        base = {"point": "RHEUM-01b", "date": "2026-12-14", "round": "b" * 16}
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [
+                {**base, "claim": "%s-%d" % (k, i), "verdict": "agree"}
+                if i >= wrong
+                else {
+                    **base,
+                    "claim": "%s-%d" % (k, i),
+                    "verdict": "disagree",
+                    "says": "Widgets are tuned daily.",
+                }
+                for k, n, wrong in rows
+                for i in range(n)
+            ],
+        )
+
+    def test_each_kind_is_counted_apart(self):
+        self.fill(("dose", 10, 1), ("threshold", audit.RATE_MIN, 2), ("recommendation", 4, 0))
+        before = self.snapshot()
+        code, text = self.run_main("rates")
+        out = json.loads(text)
+        self.assertEqual((code, self.snapshot()), (0, before))  # it writes nothing
+        dose, cut = out["kinds"]["dose"], out["kinds"]["threshold"]
+        self.assertEqual((dose["read"], dose["differs"], dose["rate"]), (10, 1, 10.0))
+        self.assertEqual((dose["agree"], dose["disagree"], dose["enough"]), (9, 1, False))
+        self.assertEqual(dose["interval"], [0.3, 44.5])  # the exact interval of 1 in 10
+        self.assertEqual((cut["read"], cut["differs"], cut["enough"]), (72, 2, True))
+        self.assertEqual(out["dose_and_threshold"]["read"], 82)
+        self.assertEqual((out["all"]["read"], out["all"]["differs"]), (86, 3))
+        self.assertEqual(out["kinds"]["mechanism"]["interval"], None)
+        self.assertIn("too few to say", out["lines"][0])
+        self.assertNotIn("too few", out["lines"][1])
+        self.assertIn("mechanism: no claim read yet", out["lines"])
+        self.assertNotIn("Widgets", text)  # counts only
+
+    def test_two_readings_of_one_claim_are_one_claim_read(self):
+        self.fill(("dose", 2, 1))
+        path = os.path.join(self.root, "readings", "RHEUM", "RHEUM-01b.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            for cid in ("dose-0", "dose-1"):
+                row = {"claim": cid, "point": "RHEUM-01b", "round": "c" * 16}
+                fh.write(json.dumps({**row, "date": "2026-12-15", "verdict": "agree"}) + "\n")
+        got = audit.rates(self.root)["kinds"]["dose"]
+        self.assertEqual((got["read"], got["differs"]), (2, 1))
+        self.assertEqual((got["agree"], got["disagree"]), (3, 1))
+
+    def test_a_reading_of_no_claim_in_the_bank_is_not_counted(self):
+        self.fill(("dose", 1, 0))
+        row = {"claim": "dose-0", "point": "RHEUM-01a", "round": "c" * 16, "date": "2026-12-15"}
+        row.update(verdict="disagree", says="Widgets are tuned daily.")
+        self.write("readings/RHEUM/RHEUM-01a.jsonl", [row])
+        self.assertEqual(audit.rates(self.root)["kinds"]["dose"]["disagree"], 0)
+
+    def test_the_interval_is_exact_and_72_clean_claims_rule_out_five_percent(self):
+        self.assertLess(audit.interval(0, audit.RATE_MIN)[1], 0.05)
+        self.assertGreater(audit.interval(0, audit.RATE_MIN - 1)[1], 0.05)
+        self.assertEqual((audit.interval(0, 9)[0], audit.interval(3, 3)[1]), (0.0, 1.0))
+        low, high = audit.interval(5, 50)
+        self.assertEqual((round(low, 3), round(high, 3)), (0.033, 0.218))
+        low, high = audit.interval(2500, 5000)  # large counts: no overflow
+        self.assertTrue(0.48 < low < 0.5 < high < 0.52)
+
+
 class Sample(Base):
     def setUp(self):
         super().setUp()
@@ -89,6 +162,10 @@ class Sample(Base):
         return audit.sample(self.root, n, seed, date="2026-12-14", **kw)
 
     def test_stratified_in_proportion_with_one_of_each_kind(self):
+        with mock.patch.object(audit, "RATE_MIN", 0):  # enough doses and thresholds read
+            self.in_proportion()
+
+    def in_proportion(self):
         out = self.draw(20)
         self.assertEqual(len(out["claims"]), 20)
         self.assertEqual(
@@ -97,6 +174,65 @@ class Sample(Base):
         self.assertEqual(self.draw(4)["by_kind"], {k: 1 for k in out["by_kind"]})
         self.assertEqual(sum(self.draw(3)["by_kind"].values()), 3)
         self.assertEqual(len(self.draw(500)["claims"]), 70)
+
+    def test_a_dose_and_a_threshold_get_more_of_the_sample_until_enough_are_read(self):
+        # clinical-cme#756: the size stays, and one of every kind still comes first
+        self.assertEqual(
+            self.draw(20)["by_kind"],
+            {"dose": 8, "mechanism": 1, "recommendation": 3, "threshold": 8},
+        )
+        self.assertEqual(
+            self.draw(6)["by_kind"],
+            {"dose": 2, "mechanism": 1, "recommendation": 1, "threshold": 2},
+        )
+        self.assertEqual(self.draw(4)["by_kind"], dict.fromkeys(self.draw(20)["by_kind"], 1))
+        sizes = {"dose": 8, "mechanism": 2, "recommendation": 40, "threshold": 20}
+        self.assertEqual(audit.allocate(sizes, 3, ("dose",)), audit.allocate(sizes, 3))
+        self.assertEqual(len(self.draw(500)["claims"]), 70)
+        # four doses read, long ago: with four enough, the doses go back to their share
+        base = {"point": "RHEUM-01b", "verdict": "agree", "date": "2026-01-01"}
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [{**base, "claim": "dose-%d" % i, "round": "a" * 16} for i in range(4)],
+        )
+        with mock.patch.object(audit, "RATE_MIN", 5):
+            self.assertEqual(self.draw(20)["by_kind"]["dose"], 8)
+        with mock.patch.object(audit, "RATE_MIN", 4):
+            got = self.draw(20)["by_kind"]
+        self.assertEqual((got["dose"], got["threshold"], sum(got.values())), (2, 8, 20))
+
+    def test_a_kind_with_more_than_its_boost_in_proportion_is_not_cut(self):
+        sizes = {"threshold": 90, "recommendation": 10}
+        self.assertEqual(
+            audit.allocate(sizes, 20, ("dose", "threshold")), audit.allocate(sizes, 20)
+        )
+        sizes = {"threshold": 100, "recommendation": 50}
+        self.assertEqual(audit.allocate(sizes, 20, ("threshold",))["threshold"], 13)
+
+    def test_a_small_sample_shares_its_room_between_the_two(self):
+        sizes = {"dose": 300, "threshold": 1000, "recommendation": 1900}
+        sizes.update(trial_result=380, epidemiology=280, mechanism=110, test_accuracy=90)
+        got = audit.allocate(sizes, 10, ("dose", "threshold"))
+        self.assertEqual((got["dose"], got["threshold"], sum(got.values())), (2, 2, 10))
+        got = audit.allocate(sizes, 50, ("dose", "threshold"))
+        self.assertEqual((got["dose"], got["threshold"], sum(got.values())), (20, 20, 50))
+        self.assertGreaterEqual(min(got.values()), 1)
+
+    def test_a_kind_short_of_claims_gives_the_rest_to_the_others(self):
+        sizes = {"threshold": 100, "recommendation": 100, "dose": 3}
+        got = audit.allocate(sizes, 50, ("dose", "threshold"))
+        self.assertEqual((got["dose"], sum(got.values())), (3, 50))
+        self.assertEqual(
+            audit.allocate({"dose": 9, "threshold": 9}, 10, ("dose", "threshold")),
+            {"dose": 5, "threshold": 5},
+        )
+        self.assertEqual(
+            sum(audit.allocate({"dose": 100, "threshold": 100}, 20, ("dose",)).values()), 20
+        )
+
+    def test_the_sample_keeps_its_size_when_the_other_kinds_are_few(self):
+        sizes = {"dose": 100, "threshold": 100, "recommendation": 1}
+        self.assertEqual(sum(audit.allocate(sizes, 20, ("dose", "threshold")).values()), 20)
 
     def test_the_same_seed_gives_the_same_sample_and_another_seed_another(self):
         ids = lambda o: [c["id"] for c in o["claims"]]  # noqa: E731 -- a one-line test helper

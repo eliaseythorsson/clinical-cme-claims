@@ -263,6 +263,7 @@ replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
     python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
@@ -271,6 +272,17 @@ and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_ki
 `excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
 `point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
 are written as ordinary readings, one a line, into a file of their own.
+
+Until 72 claims of a kind have been read, a **dose** and a **threshold** each get two fifths of the
+sample (20 of 50 each; the size stays `--n`, and every other kind keeps at least one), so that their
+own error rate becomes known (clinical-cme#756); then each goes back to its share of the pool.
+
+`rates` prints how often a later reader disagreed, by kind of claim, and writes nothing. It counts
+claims, not readings: of the claims with a reading, those with at least one that disagrees, with the
+exact 95% interval (Clopper-Pearson) and `enough`, false under 72 claims read ("too few to say":
+with 72 read and none differing, the interval ends just under 5%, the passage pass's own stop
+rule). `lines` holds one line a kind, for the weekly report. It is what the readings show and no
+more: a claim whose page the reader could not find has no reading.
 
 `file --readings FILE` files them (clinical-cme#687): each reading is counted on its claim by the
 format's own transition (`claims_reduce` `read`), as the nightly merge counts a submission's, so
