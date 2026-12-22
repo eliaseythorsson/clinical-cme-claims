@@ -827,6 +827,8 @@ class DeckSignatures(Bank):
             {"rules": self.RULES + [{"path": "signatures/g1", "read": "view", "write": "admin"}]},
             {"read": None},
             {"state": {"since": None}},
+            {"state": {"setting_up": True}},
+            {"state": {"setting_up": True, "since": None}},
             {"state": {"merged": "soon"}},
             {"page": None},
             {"page": ["x"]},

@@ -48,8 +48,8 @@ are and let `tools/merge_inbox.py` decide.
    below, saying so. A list that fails, or that you did not read to its end, is "could not be read",
    **never "no deck"**. Then, in this order:
    - `get_artifact` (its `read`) and `db_rules_get` (its rules, as returned).
-   - `db_get` `deck/signing`: its data and version. No such document (`exists: false`), or no
-     `since` in it: the deck is not set up for signing and nothing in it counts; go on without
+   - `db_get` `deck/signing`: its data and version. No such document (`exists: false`), no
+     `since` in it, or `setting_up` in it: the deck is not set up for signing and nothing in it counts; go on without
      `deck` and say so in step 13.
    - Unless `read` is `owner`: read nothing more of it, put it in the dump (step 6) with
      `"signatures": []`, and go on; the script logs it.
