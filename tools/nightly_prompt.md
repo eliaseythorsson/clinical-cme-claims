@@ -58,10 +58,12 @@ are and let `tools/merge_inbox.py` decide.
      next read, never after it.
    - `db_list` `signatures`, every page (follow `nextCursor`), with `as_file` where offered. Never
      write to it, and read no other collection of the deck.
-   **Could not be read**: one of these failed, or a list was not read to its end. Merge nothing in
-   this run: go to step 10 with one refusal `{"submission": "nightly <RUN_AT>", "reason": "the
-   flashcard deck could not be read: nothing merged", "at": RUN_AT}`, do not update
-   `state/merged`, then 13.
+   **Could not be read**: one of these failed, a list was not read to its end, or there are two
+   such decks. Go on **without `deck`**: the merge of the submissions and the signing page never
+   waits for it, the deck's entries stay for the next run, and the script then drops those that a
+   later entry of the signing page has overtaken. Add one refusal to `../refusals.json` after step
+   7, `{"submission": "deck-signatures", "reason": "the flashcard deck could not be read: <what
+   failed>", "at": RUN_AT}`, and say it in step 13.
 5. Clone the bank: `gh repo clone eliaseythorsson/clinical-cme-claims bank && cd bank`, and make
    a branch `inbox/<RUN_AT's date>`.
 6. Write `../dump.json` (outside the clone, never committed):

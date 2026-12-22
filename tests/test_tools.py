@@ -843,11 +843,15 @@ class DeckSignatures(Bank):
         self.deck([self.on_card(1)], rules=[{"path": "", "read": "view"}] + self.RULES)
         self.assertEqual(self.standing(), "signed")
 
-    def test_what_was_written_before_the_rules_were_in_force_never_counts(self):
-        planted = dict(self.on_card(1), updatedAt="2026-12-01T07:59:59Z")
-        out, refusals = self.deck([planted])
-        self.assertEqual((out["signatures"], refusals), ([], []))
+    def test_what_was_written_before_the_rules_were_in_force_is_refused_by_name(self):
+        early = dict(self.on_card(1), updatedAt="2026-12-01T07:59:59Z")
+        out, refusals = self.deck([early])
         self.assertEqual(self.standing(), "checked")
+        self.assertEqual([r["submission"] for r in refusals], ["deck-signatures/g1"])
+        self.assertEqual(self.whys(out), {"g1": "early"})
+        self.assertIn("sign it again", out["deck_state"]["refused"]["g1"]["reason"])
+        out, _ = self.deck([dict(self.on_card(2), updatedAt=self.SINCE)])  # in that very second
+        self.assertEqual((self.standing(), self.whys(out)), ("signed", {}))
 
     def test_only_what_was_made_since_the_last_merge_and_by_the_read(self):
         state = {"read": "2026-12-15T10:00:00Z", "merged": "2026-12-15T09:00:00Z"}

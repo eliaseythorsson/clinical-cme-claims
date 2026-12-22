@@ -134,6 +134,7 @@ REFUSED = {  # why the bank did not take an entry of the deck, as the card tells
     "changed": "the claim has changed since the card was written",
     "doubt": "the claim is in doubt: settle it on your signing page, which shows every reading",
     "superseded": "a later entry on the claim stands",
+    "early": "it was written before the deck was set up for signing: sign it again",
     "other": "a card is signed, edited or disputed, nothing else",
 }
 COUNTS = (
@@ -223,7 +224,7 @@ def _listed(rows, *times):
 def deck_signatures(dump):
     """(the deck's signatures to merge in this run, why none is read or None) of the dump's `deck`
     (clinical-cme#757; the comment above), times compared to the second. An entry whose `at` is not
-    a time is among them, to be refused by name."""
+    a time is among them, and one written before `since`, to be refused by name."""
     deck = dump.get("deck")
     if deck is None:
         return [], None
@@ -247,8 +248,6 @@ def deck_signatures(dump):
     out = []
     for sig in deck["signatures"]:
         at = _field(sig, "at")
-        if sig["updatedAt"][:19] < since[:19]:
-            continue
         if check.claim_at_ok(at) and (
             at[:19] > read[:19] or (merged is not None and at[:19] <= merged[:19])
         ):
@@ -491,7 +490,10 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         raw = sig.get("data") if isinstance(sig.get("data"), dict) else {}
         data = {k: raw[k] for k in SIGNATURE_FIELDS if k in raw}  # nothing else is read
         on_card = page == "deck-signatures"
-        kind = _card_problem(bank, data, raw.get("seen"), page_said) if on_card else None
+        kind = None
+        if on_card:
+            early = sig["updatedAt"][:19] < dump["deck"]["state"]["since"][:19]
+            kind = "early" if early else _card_problem(bank, data, raw.get("seen"), page_said)
         if kind == AGAIN:
             continue
         if kind:
