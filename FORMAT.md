@@ -288,7 +288,8 @@ and how many he later edited. It says whose claims were read (`origin`): a figur
 from the library's text says nothing of those a round wrote from the web. The total is of the claims
 read, not the bank's own rate, since doses and thresholds are sampled above their share. `lines`
 holds all of it as one line each, for the weekly report. A claim whose page the reader could not find
-has no reading; readings in `quarantine/` are counted apart and named; and a bank the check refuses
+has no reading; a claim retired by a pull request that removes its reading with it leaves no trace in
+the figure; readings in `quarantine/` are counted apart and named; and a bank the check refuses
 gets no figure (exit 2), since a disagreement could be on the refused line.
 
 `file --readings FILE` files them (clinical-cme#687): each reading is counted on its claim by the
