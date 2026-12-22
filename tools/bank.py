@@ -103,10 +103,10 @@ def find(bank, cid, point=None):
     return None
 
 
-def write_bank(bank, order, subtopics, new_readings=(), root=ROOT):
+def write_bank(bank, order, subtopics, new_readings=(), root=ROOT, gone=()):
     """Write the claims files of `subtopics` from `bank` (the file's claims in their order, new
-    ones after them) and append `new_readings` to their readings files. Returns the paths
-    written, relative to `root`."""
+    ones after them) and append `new_readings` to their readings files, each first without the
+    readings of `gone`. Returns the paths written, relative to `root`."""
     written = []
     by_sub = {}
     for c in bank["claims"]:
@@ -120,6 +120,18 @@ def write_bank(bank, order, subtopics, new_readings=(), root=ROOT):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("".join(check.claim_line(bank_claim(c)) + "\n" for c in records))
+        written.append(rel)
+    for sub in sorted({check.claim_subtopic(r["point"]) for r in gone}):
+        rel = check.bank_readings_path(sub)
+        path = os.path.join(root, *rel.split("/"))
+        with open(path, encoding="utf-8") as fh:
+            lines = [x for x in fh.read().split("\n") if x.strip()]
+        kept = [x for x in lines if json.loads(x) not in gone]
+        if kept:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("".join(x + "\n" for x in kept))
+        else:
+            os.remove(path)
         written.append(rel)
     appended = {}
     for r in new_readings:
@@ -136,7 +148,8 @@ def write_bank(bank, order, subtopics, new_readings=(), root=ROOT):
                 if fh.read(1) != b"\n":
                     text = "\n" + text
             fh.write(text.encode("utf-8"))
-        written.append(rel)
+        if rel not in written:
+            written.append(rel)
     return written
 
 

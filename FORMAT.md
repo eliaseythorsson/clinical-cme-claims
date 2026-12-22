@@ -69,7 +69,11 @@ and a url are matched whole, a final line end included; a date is a day of the c
 A physician may also edit a claim's statement, source, locator, url or full-text url on the
 signing page: the claim keeps its id, its earlier version goes on its `history`, and the edit must
 pass the same check as a claim. An edit signed at once is signed on the edit's date; one not
-signed reads as `checked` until it is read again or signed. A physician's dispute is written as
+signed reads as `checked` until it is read again or signed. Dates cannot tell a reading of the
+wording an edit replaced from one of the new, when the reading is dated after the edit and reached
+the bank before it or in the same run. Of such readings the merge files none that agrees, takes
+one already on file out of `readings/`, and lets one that disagrees make the claim `contested`
+(clinical-cme#700). A physician's dispute is written as
 `contested`, without `signed`, until the claim is signed again.
 
 A submission enters as `checked` at most; only the job that merges submissions, and a physician's
@@ -81,7 +85,7 @@ claim may. What a round may do with a claim at each standing (teach, rest a key 
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
 independent source before it is taught; a tier 3 claim carries a key only with that second source
 and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
-round): checked 50%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
+round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
 
 ## Readings
@@ -150,6 +154,10 @@ a `checksum` that is null or empty is refused as one that does not match, whatev
 since no engine ever wrote one. One such submission (9 readings) waited in the inbox on 2026-12-16, and
 no other had ever been sent; when no engine up to 8.13.0 submits any longer, lower
 `CHECKSUM_LEGACY` in `tools/bank.py` so that every submission needs its checksum.
+
+A date in a submission more than a day after the merge (a claim's `checked`, a reading's, a
+finding's or a disputed entry's `date`: a clock that runs fast) becomes the merge's day. A sign,
+an edit or a comment dated so is refused by name; a withdraw or a dispute is taken whatever its time.
 
 ## Candidates
 
