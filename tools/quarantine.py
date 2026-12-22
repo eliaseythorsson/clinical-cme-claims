@@ -23,7 +23,8 @@ a text cut by a line separator (its pieces joined are the line again), or a line
 still names its id. The readings of a line that names no id are counted as faults of their own.
 
 Nothing under `quarantine/` is read by the check, the tools or a round. To put a line back,
-mend it and move it into its file by a pull request (FORMAT.md, "Lines set aside").
+mend it and move it into its file by a pull request (FORMAT.md, "Lines set aside"). Until then no
+new claim is filed under its id (`ids_set_aside`, which the merge and the candidates ask).
 
 It is a rescue for the odd line, not a way past the check, so it holds two limits and sets
 nothing aside beyond them:
@@ -65,6 +66,8 @@ from bank import check  # noqa: E402
 QUARANTINE_FOLDER = "quarantine"
 QUARANTINE_LOG = "log.jsonl"
 QUARANTINE_MAX = 5  # lines with a fault of their own set aside in one run
+# why a claim or finding is refused: (which, its id, the file that holds the line set aside)
+SET_ASIDE_WHY = "%s %s: its id is set aside in %s; put that line back, or use another id"
 WHY_MAX = 300  # characters of one reason kept in the log
 LOGGED = ("file", "line", "claim", "why", "follows")  # of a line set aside: report and log
 LINE_RE = re.compile(r"line (\d+): (.*)", re.DOTALL)
@@ -170,6 +173,23 @@ def _claim_lines(pieces, refused):
             cid = m.group(1) if m else None
         out[n] = (cid, False)
         i += 1
+    return out
+
+
+def ids_set_aside(root=B.ROOT):
+    """{claim id: its file under quarantine/} of the claims set aside and not put back
+    (clinical-cme#700): what `quarantine/claims/` holds, not the log, which keeps its lines. A
+    line that names no id gives none."""
+    out = {}
+    top = os.path.join(root, QUARANTINE_FOLDER, check.BANK_FOLDER)
+    for folder, _, names in sorted(os.walk(top)):
+        for name in sorted(names):
+            path = os.path.join(folder, name)
+            with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+                pieces = fh.read().splitlines(keepends=True)
+            for cid, _ in _claim_lines(pieces, range(1, len(pieces) + 1)).values():
+                if cid is not None:
+                    out.setdefault(cid, os.path.relpath(path, root).replace(os.sep, "/"))
     return out
 
 
