@@ -235,8 +235,9 @@ of the bank until it is put back. To put one back, mend the line and move it fro
 quarantine file into its own file by a pull request, with the readings that followed it (the
 check then reads them again); the log keeps its lines. While a claim is set aside, a reading
 or a signature of it that reaches the inbox is refused and logged as any reading of no claim
-is, and is not read again once the claim is back; and a submission may file a new claim under
-its id, in which case the line set aside needs a new id before it goes back.
+is, and is not read again once the claim is back; and no new claim or finding is filed under its
+id: one that a submission sends, or that the weekly task would file from a finding, is refused
+and logged (clinical-cme#700), so the line goes back under the id it had.
 
 A claim's readings follow it only when its line still says whose it is: a whole JSON line, a
 text cut by a line separator, or a line cut short that still names its id. The readings of a

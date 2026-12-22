@@ -26,7 +26,8 @@ in submission mode, and the resolved-address check of its url and full-text url:
 in check.py; a host that resolves to no address, or to a private, loopback, link-local or
 reserved one, refuses the claim); a claim whose url names a document the bank holds under one
 title takes that title (`titled`: bank.bank_title, clinical-cme#447); a claim already in the
-bank is passed over; each reading of a
+bank is passed over, and a new one under the id of a claim set aside under `quarantine/` is
+refused (clinical-cme#700); each reading of a
 bank claim is counted by `claims_reduce` `read` (corroborated, contested, a signed claim marked)
 and appended to its readings file, a round's second reading of a claim dropped; a close's
 `findings` and `disputed` (clinical-cme#713, #719) are checked by the format's
@@ -180,6 +181,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         if aside["error"] or not aside["quarantined"]:
             raise B.BankUnclean(e.problems, aside["error"]) from None
         bank, order, _ = B.read_bank(root, points)
+    set_aside = Q.ids_set_aside(root)  # this run's too: no new claim takes such an id (#700)
     titles = B.bank_titles(bank)  # as the bank was before this run's claims
     refusals, touched, new_readings, cache = [], set(), [], {}
     out = {
@@ -257,6 +259,9 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             if B.find(bank, cid) is not None:
                 got["passed_over"] += 1
                 continue
+            if cid in set_aside:
+                reasons.append(Q.SET_ASIDE_WHY % ("claim", cid, set_aside[cid]))
+                continue
             bank = check.claims_reduce(
                 bank, {"type": "submit", "who": rnd, "claim": claim}, points=points
             )
@@ -309,6 +314,9 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
                 f["id"] for f in got["candidates"]["findings"]
             ]:
                 got["passed_over"] += 1
+                continue
+            if fid in set_aside:
+                reasons.append(Q.SET_ASIDE_WHY % ("finding", fid, set_aside[fid]))
                 continue
             got["candidates"]["findings"].append(finding)
         for entry in disputed:
