@@ -39,34 +39,40 @@ are and let `tools/merge_inbox.py` decide.
    page is in the dump: one left out leaves `retry` for good (the summary's `retry_unread`
    names it; step 13 reports it).
 4. On the signing page: `db_list` `signatures` (every page) and keep those whose `updatedAt` is
-   after `last`. Read no other collection or file of the signing page: private comments and
+   after `last`; keep the whole list too (step 6's `page`). Read no other collection or file of the signing page: private comments and
    source passages live there and must never leave it.
 4a. The owner may also sign on the back of a card in his flashcard deck (clinical-cme#757). Find
-   it with `list_artifacts`: one of his own (`mine`) titled exactly `CME Flashcards`. None: there
-   is no deck, go on without `deck`. More than one: go on without it, and say so in step 13.
-   Then, in this order:
-   - `get_artifact`: keep its `read`. Unless it is `owner`, the deck is open to others: read
-     nothing of it, put `"deck": {"audience": <its read>, "signatures": []}` in the dump (step 6)
-     and go on; the script logs it.
-   - `db_get` `deck/signing`; keep its data (null when `exists` is false) and its version.
-   - `db_write` to it one `merge` of `{"read": RUN_AT}` and nothing else (`ifVersion` its version
-     when it exists). From here the deck offers no undo of what it holds. This comes **before**
-     the next read, never after it.
-   - `db_list` `signatures` (every page). Never write to it, and read no other collection of the
-     deck.
-   If one of these fails once the deck is found, merge nothing tonight: an entry of the signing
-   page merged now could be older than one left in the deck. Go to step 10 with one refusal
-   `{"submission": "nightly <RUN_AT>", "reason": "the flashcard deck could not be read: nothing
-   merged", "at": RUN_AT}`, do not update `state/merged`, then 13.
+   it with `list_artifacts`, `query` `CME Flashcards` and `paged` true, **to the last page**: his
+   own (`mine`), titled exactly `CME Flashcards`, and not `soft_deleted`. The list read to its end
+   and holding none: there is no deck, go on without `deck`. More than one: "could not be read",
+   below, saying so. A list that fails, or that you did not read to its end, is "could not be read",
+   **never "no deck"**. Then, in this order:
+   - `get_artifact` (its `read`) and `db_rules_get` (its rules, as returned).
+   - `db_get` `deck/signing`: its data and version. No such document (`exists: false`), or no
+     `since` in it: the deck is not set up for signing and nothing in it counts; go on without
+     `deck` and say so in step 13.
+   - Unless `read` is `owner`: read nothing more of it, put it in the dump (step 6) with
+     `"signatures": []`, and go on; the script logs it.
+   - `db_write` to `deck/signing` one `merge` of `{"read": RUN_AT}` and nothing else (`ifVersion`
+     its version). From here the deck offers no undo of what it holds. This comes **before** the
+     next read, never after it.
+   - `db_list` `signatures`, every page (follow `nextCursor`), with `as_file` where offered. Never
+     write to it, and read no other collection of the deck.
+   **Could not be read**: one of these failed, or a list was not read to its end. Merge nothing in
+   this run: go to step 10 with one refusal `{"submission": "nightly <RUN_AT>", "reason": "the
+   flashcard deck could not be read: nothing merged", "at": RUN_AT}`, do not update
+   `state/merged`, then 13.
 5. Clone the bank: `gh repo clone eliaseythorsson/clinical-cme-claims bank && cd bank`, and make
    a branch `inbox/<RUN_AT's date>`.
 6. Write `../dump.json` (outside the clone, never committed):
    `{"submissions": [{"path": <path>, "updatedAt": <its updatedAt as db_list gave it>, "data":
    <the document's data exactly as returned>}, ...], "signatures": [{"id": <doc id>, "data": <the
-   document's data exactly as returned>}, ...], "deck": {"audience": <its read>, "read": RUN_AT,
-   "state": <the data of `deck/signing` as it was before you wrote to it, or null>, "signatures":
-   [{"id": <doc id>, "data": <as returned>}, ...]}}`, the deck's **every** signature: the script
-   chooses those not merged yet; leave `deck` out when there is no deck. Copy, never edit, shorten or add to a
+   document's data exactly as returned>}, ...], "deck": {"audience": <its read>, "rules": <its rules>, "read":
+   RUN_AT, "state": <the data of `deck/signing` as it was before you wrote to it>, "page": [{"id",
+   "data"}, ...], "signatures": [{"id", "updatedAt": <as db_list gave it>, "data"}, ...]}}`: the
+   deck's **every** signature, and in `page` the signing page's **every** signature (step 4's
+   whole list, not only the new ones); the script chooses. Leave `deck` out when step 4a says so.
+   Copy, never edit, shorten or add to a
    document: a submission carries a checksum of itself, and the script refuses one that no
    longer matches it. Save each `db_list` with `as_file` where the tool offers it and build the
    dump from those files with a script, so that no submission passes through your own words. Write the file with your file-writing tool (or a script that reads the saved tool
