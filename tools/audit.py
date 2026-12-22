@@ -520,16 +520,12 @@ def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
         done = check.claims_reduce(
             {**bank, "claims": eligible}, {"type": "new_edition", "source": tag}, points=points
         )
-        found = set(done["changed"])
+        found = {c["id"]: c for c in done["claims"] if c["id"] in done["changed"]}
         if found:
             by_tag[tag] = len(found)
-            hit |= found
-            bank = {
-                **bank,
-                "claims": [
-                    {**c, "standing": "lapsed"} if c["id"] in found else c for c in bank["claims"]
-                ],
-            }
+            hit |= set(found)
+            # the claims as the transition left them: a signed one loses its signature's date
+            bank = {**bank, "claims": [found.get(c["id"], c) for c in bank["claims"]]}
     written = []
     problems = []
     if hit and not dry_run:

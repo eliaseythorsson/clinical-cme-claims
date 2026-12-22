@@ -507,8 +507,9 @@ def claim_needs_signature(claim):
 CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 CLAIM_POINT_RE = re.compile(r"^([A-Z][A-Z0-9]*-[0-9]+[a-z]*)(?:#([1-9][0-9]*))?\Z")
 CLAIM_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")  # the shape; claim_date_ok the day
-CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_ok checks the day)
-    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?\Z"
+CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_key checks day and hour)
+    r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?"
+    r"(?:Z|([+-])([0-9]{2}):([0-9]{2}))?)?\Z"
 )
 # what no text holds: a line end, another control character, a lone surrogate
 CLAIM_UNWRITABLE = r"\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff"
@@ -566,8 +567,53 @@ def claim_date_ok(value):
 
 
 def claim_at_ok(value):
-    """True for a date or an ISO time (CLAIM_AT_RE) whose date is a day of the calendar."""
-    return isinstance(value, str) and bool(CLAIM_AT_RE.match(value)) and claim_date_ok(value[:10])
+    """True for a date or an ISO time (CLAIM_AT_RE) that names a moment: a day of the calendar and,
+    when it gives one, an hour of it."""
+    return claim_at_key(value) is not None
+
+
+def claim_at_key(value):
+    """A date or an ISO time as text that sorts by the moment it names: in UTC, to the microsecond
+    (`2026-12-13T09:00:00.500000`; a time without a zone is UTC, a date alone its first moment);
+    None when it names none. Two times are compared by this, never as they are written:
+    `10:00:00.5Z` is written before `10:00:00Z` and comes after it, and a zone moves the hour."""
+    match = CLAIM_AT_RE.match(value) if isinstance(value, str) else None
+    if not match or not claim_date_ok(match.group(1)):
+        return None
+    day, hour, minute, second, part, sign, zone_hour, zone_minute = match.groups()
+    zone = int(zone_hour or 0), int(zone_minute or 0)
+    if zone[0] > 23 or zone[1] > 59:
+        return None
+    try:
+        at = datetime.datetime(
+            int(day[:4]),
+            int(day[5:7]),
+            int(day[8:10]),
+            int(hour or 0),
+            int(minute or 0),
+            int(second or 0),
+            int(((part or "") + "000000")[:6]),
+        )
+        shift = datetime.timedelta(hours=zone[0], minutes=zone[1])
+        at = at + shift if sign == "-" else at - shift
+    except (ValueError, OverflowError):
+        return None
+    return at.isoformat(timespec="microseconds")
+
+
+CLAIM_OBJECTIONS = ("withdraw", "dispute")  # a physician's entries that hold a claim back
+
+
+def claim_signature_key(action, at):
+    """The order a physician's entries (`sign`, `edit`, `withdraw`, `dispute`, `comment`) are
+    applied in: by their times (claim_at_key; one that names none first), and at one moment an
+    objection last, so that no signature stands over it. An objection with a date alone counts
+    from the end of its day, any other entry from its start."""
+    objects = action in CLAIM_OBJECTIONS
+    key = claim_at_key(at) or ""
+    if objects and key and "T" not in at:
+        key = at + "T23:59:59.999999"
+    return key, objects
 
 
 def claim_url_problems(name, url):
@@ -1205,7 +1251,15 @@ def _bank_refuse(bank, text):
 
 
 def _bank_put(bank, cid, **patch):
-    claims = [{**c, **patch} if c["id"] == cid else c for c in bank["claims"]]
+    """The bank with `patch` on claim `cid`. A claim that is no longer signed or contested loses the
+    date of its signature with that standing: the entry check takes `signed` on no other."""
+    claims = []
+    for c in bank["claims"]:
+        if c["id"] == cid:
+            c = {**c, **patch}
+            if c["standing"] not in CLAIM_SIGNED_STANDINGS:
+                c.pop("signed", None)
+        claims.append(c)
     return {**bank, "claims": claims}
 
 

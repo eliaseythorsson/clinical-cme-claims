@@ -81,7 +81,7 @@ claim may. What a round may do with a claim at each standing (teach, rest a key 
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
 independent source before it is taught; a tier 3 claim carries a key only with that second source
 and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
-round): checked 50%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
+round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
 
 ## Readings

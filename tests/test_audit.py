@@ -450,7 +450,7 @@ class Lapse(Base):
         super().setUp()
         rows = [claim("c-%s" % k, k) for k in KINDS]
         rows += [
-            claim("signed-rec", standing="signed"),
+            dict(claim("signed-rec", standing="signed"), signed="2026-12-10"),
             claim("withdrawn-rec", standing="withdrawn"),
             claim("other-rec", title="Another widget guideline 2021"),
             claim("new-rec", title=NEW),

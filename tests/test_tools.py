@@ -721,6 +721,89 @@ class Signatures(Bank):
         self.assertEqual([r["submission"] for r in refusals], ["signatures/g4", "signatures/g5"])
         out, _ = self.merge(signatures=[signature(5, "b1", "withdraw")])
         self.assertEqual(self.claims()["b1"]["standing"], "withdrawn")
+        # a signed claim rejected kept the date of its signature, which the check refuses: no
+        # merge could reach the bank until someone mended the line
+        self.assertClean(out)
+        self.assertNotIn("signed", self.claims()["b1"])
+        out, _ = self.merge(signatures=[signature(6, "b1", "sign", at="2026-12-16T01:00:00Z")])
+        self.assertClean(out)
+        self.assertEqual(self.claims()["b1"]["signed"], "2026-12-16")
+
+    def test_a_later_objection_stands_however_the_two_times_are_written(self):
+        for signed, objected in (
+            ("2026-12-14T10:00:00Z", "2026-12-14T10:00:00.500Z"),  # "." sorts before "Z"
+            ("2026-12-14T12:00:00+02:00", "2026-12-14T11:00:00Z"),  # 10:00 and 11:00
+            ("2026-12-14T10:00Z", "2026-12-14T10:00:30Z"),
+            ("2026-12-14T10:00:00Z", "2026-12-14T10:00:00Z"),  # one moment
+            ("2026-12-14T10:00:00Z", "2026-12-14"),  # some time that day
+        ):
+            for action, standing in (("withdraw", "withdrawn"), ("dispute", "contested")):
+                with self.subTest(signed=signed, objected=objected, action=action):
+                    self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim("b2")])
+                    entries = [
+                        signature(1, "b2", action, at=objected, note="Table 2 says x."),
+                        signature(2, "b2", "sign", at=signed),
+                    ]
+                    out, refusals = self.merge(signatures=entries)
+                    self.assertClean(out)
+                    self.assertEqual(refusals, [])
+                    self.assertEqual(self.claims()["b2"]["standing"], standing)
+        # and a signature made after an objection still settles it
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", [claim("b2")])
+        self.merge(
+            signatures=[
+                signature(1, "b2", "sign", at="2026-12-14T10:00:00.500Z"),
+                signature(2, "b2", "dispute", at="2026-12-14T10:00:00Z", note="Table 2 says x."),
+            ]
+        )
+        self.assertEqual(self.claims()["b2"]["standing"], "signed")
+
+    def test_an_edit_or_a_comment_read_by_two_runs_is_merged_once(self):
+        # made while a run went on: that run read it, and it is after the run's start
+        entries = [
+            signature(1, "b2", "edit", edit={"statement": "Widgets are tuned twice a week."}),
+            signature(2, "b2", "comment", note=" Seen in the 2025 text. "),
+        ]
+        out, _ = self.merge(signatures=entries)
+        self.assertEqual(out["signed"], 2)
+        once = self.claims()["b2"]
+        out, refusals = self.merge(signatures=entries)
+        self.assertEqual((out["signed"], refusals, self.claims()["b2"]), (0, [], once))
+        # another edit, and the same words again another time, are new
+        later = [
+            signature(3, "b2", "edit", edit={"locator": "Table 3"}, at="2026-12-15T03:00:00Z"),
+            signature(4, "b2", "comment", note="Seen in the 2025 text.", at="2026-12-15T03:00:00Z"),
+        ]
+        out, _ = self.merge(signatures=later)
+        self.assertEqual(out["signed"], 2)
+        now = self.claims()["b2"]
+        self.assertEqual((len(now["history"]), len(now["comments"])), (2, 2))
+
+    def test_a_reading_or_a_signature_of_a_day_to_come_is_refused(self):
+        # a day ahead of the run is a learner's own time zone; after it, a reading counts as made
+        # after every signature, and a signature keeps every reading from counting (#700)
+        subs = [
+            submission(1, R1, [], [reading("b2", R1, date="2026-12-16")]),
+            submission(2, R2, [], [reading("b2", R2, date="2026-12-17")]),
+        ]
+        entries = [
+            signature(1, "b1", "sign", at="2026-12-17T00:00:00Z"),
+            signature(2, "b1", "edit", edit={"locator": "Table 3"}, at="2999-01-01"),
+        ]
+        out, refusals = self.merge(subs, entries)
+        self.assertClean(out)
+        self.assertEqual(
+            [r["date"] for r in self.lines("readings/RHEUM/RHEUM-01b.jsonl")], ["2026-12-16"]
+        )
+        self.assertEqual(
+            [r["submission"] for r in refusals],
+            ["inbox/u_anna/submissions/s2", "signatures/g1", "signatures/g2"],
+        )
+        self.assertTrue(all("after the day of this run" in r["reason"] for r in refusals))
+        self.assertEqual(self.claims()["b1"], claim("b1", round=WRITER))
+        # an objection only holds back: taken whatever its time
+        self.merge(signatures=[signature(3, "b1", "withdraw", at="2999-01-01")])
+        self.assertEqual(self.claims()["b1"]["standing"], "withdrawn")
 
     def test_an_edit_keeps_the_id_and_history_and_signs_when_asked(self):
         edit = {"statement": "Widgets are tuned twice a week.", "locator": "Table 3"}
@@ -866,6 +949,42 @@ class DeckSignatures(Bank):
         # read by a preparation meanwhile, but not merged: merged now
         out, _ = self.deck([self.on_card(3, at="2026-12-15T09:00:01.000Z")], state=state)
         self.assertEqual(out["signed"], 1)
+
+    def test_the_decks_times_are_compared_as_moments_not_as_they_are_written(self):
+        # 09:00 in UTC, written in a zone two hours ahead, and one two hours behind
+        ahead, behind = "2026-12-15T11:00:00+02:00", "2026-12-15T07:00:00-02:00"
+        cases = (
+            # made at 09:00, merged by a run of 09:30 or of 08:30
+            (dict(at=ahead), {"merged": "2026-12-15T09:30:00Z"}, {}, "checked"),
+            (dict(at=behind), {"merged": "2026-12-15T08:30:00Z"}, {}, "signed"),
+            # listed by a read of 09:30, or made after one of 08:30
+            (dict(at=ahead), {}, {"read": "2026-12-15T09:30:00Z"}, "signed"),
+            (dict(at=behind), {}, {"read": "2026-12-15T08:30:00Z"}, "checked"),
+        )
+        for sig, state, deck, standing in cases:
+            with self.subTest(sig=sig, state=state, deck=deck):
+                self.setUp()
+                self.deck([self.on_card(1, **sig)], state=state, **deck)
+                self.assertEqual(self.standing(), standing)
+        # last written at 09:00, under rules in force since 08:30
+        self.setUp()
+        sig = dict(self.on_card(1), updatedAt=behind)
+        out, _ = self.deck([sig], state={"since": "2026-12-15T08:30:00Z"})
+        self.assertEqual((self.standing(), self.whys(out)), ("signed", {}))
+        # an entry of the signing page made at 08:30 is no later one
+        self.setUp()
+        before = [signature(2, "b1", "sign", at="2026-12-15T10:30:00+02:00")]
+        out, _ = self.deck([self.on_card(1, at=behind)], before=before)
+        self.assertEqual((self.standing(), self.whys(out)), ("signed", {}))
+        # the same edit, its time in the history written in another zone, is in the bank already
+        for at in (ahead, behind):
+            self.setUp()
+            edit = self.on_card(1, action="edit", at=at, edit=self.WORDS)
+            self.deck([edit])
+            once = self.claims()["b1"]
+            again = dict(edit, data=dict(edit["data"], at="2026-12-15T09:00:00.700Z"))
+            out, refusals = self.deck([again])
+            self.assertEqual((self.claims()["b1"], refusals, self.whys(out)), (once, [], {}))
 
     def test_a_claim_changed_since_the_card_was_written_is_not_signed(self):
         old = dict(self.on_card(1)["data"]["seen"], statement="Widgets are tuned once a month.")

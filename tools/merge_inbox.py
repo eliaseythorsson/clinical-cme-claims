@@ -36,8 +36,10 @@ and appended to its readings file, a round's second reading of a claim dropped; 
 `claim_finding_problems` and `claim_disputed_problems` (a finding's host resolved too, its round
 set to the submission's, a disputed claim in the bank) and kept in `candidates/`, never among
 the claims, until the weekly task reads them (tools/candidates.py). Then every
-signature, oldest `at` first (the owner's physician; `who` "owner"): sign → `review` agreed,
-signed on the date of `at`; withdraw → `review` not agreed; dispute → an open dispute, written as
+signature, oldest `at` first (the owner's physician; `who` "owner"), the times compared as the
+moments they name and not as they are written, an objection last at one moment
+(check.claim_signature_key): sign → `review` agreed, signed on the date of `at`; withdraw →
+`review` not agreed; dispute → an open dispute, written as
 contested without a signature until it is signed again; edit → `edit` (`fields`, `sign`, `at`);
 comment → `comment` (`note`, `at`): the pages' contract, as the engine applies signed.json
 (#427). A comment is public by being a signature (a private one is a `private` document of the
@@ -55,8 +57,13 @@ those made after `merged` and by `read` are applied with the signing page's in t
 already in the bank for the same claim is `superseded`, so a run that could not read the deck
 never turns the order round. A sign or an edit counts only while the claim still says what the
 card showed (`seen`), and never lifts a doubt: a contested, disputed, withdrawn or lapsed claim is
-settled on the signing page, which shows why. An edit whose own time is in the claim's history is
-in the bank already and is passed over. `--deck-state-out` writes what the job merges back into
+settled on the signing page, which shows why. An edit whose own time is in the claim's history, or
+a comment the claim holds already, is in the bank already and is passed over, from either page: the
+job keeps what was written after the last run's start, so an entry made while that run went on is
+read twice. A reading, a sign, an edit or a comment dated more than a day after the run's (a day,
+for the time zones) is refused: a reading of a day to come would count as made after every
+signature, and a signature of one would keep every reading from counting (clinical-cme#700). An
+objection is taken whatever its time. `--deck-state-out` writes what the job merges back into
 `deck/signing`: {merged, refused: {<doc id>: {why, reason}}}, those of earlier runs with it. Then
 check.py's check runs over the whole bank.
 
@@ -178,6 +185,21 @@ def _shape(data):
     return None
 
 
+def _second(at):
+    """A time to the second as it is compared, in UTC ("" when it names none)."""
+    return (check.claim_at_key(at) or "")[:19]
+
+
+def _ahead(date, at):
+    """Whether `date` (or a time) is more than a day after the run's (`at`)."""
+    day = check.claim_at_key(at)[:10]
+    last = dt.date(int(day[:4]), int(day[5:7]), int(day[8:10])) + dt.timedelta(days=1)
+    return (check.claim_at_key(date) or "")[:10] > last.isoformat()
+
+
+AHEAD_WHY = "%s: after the day of this run; it holds the day it was made"
+
+
 def _field(doc, name):
     """A sort key from `name` of a dump entry's `data`, which may be of any JSON type."""
     data = doc.get("data")
@@ -254,7 +276,7 @@ def deck_signatures(dump):
     for sig in deck["signatures"]:
         at = _field(sig, "at")
         if check.claim_at_ok(at) and (
-            at[:19] > read[:19] or (merged is not None and at[:19] <= merged[:19])
+            _second(at) > _second(read) or (merged is not None and _second(at) <= _second(merged))
         ):
             continue
         out.append(sig)
@@ -281,7 +303,7 @@ def merged_on_page(dump):
         if str(sig.get("id")) in now or data.get("action") == "comment" or not isinstance(cid, str):
             continue
         if data.get("action") in ACTIONS and check.claim_at_ok(at):
-            out[cid] = max(out.get(cid, ""), at[:19])
+            out[cid] = max(out.get(cid, ""), _second(at))
     return out
 
 
@@ -390,6 +412,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             found = check.claim_reading_problems(reading, points=points)
             if not found and reading.get("round") != rnd:
                 found = ["round: not the submission's round"]
+            if not found and _ahead(reading["date"], at):
+                found = [AHEAD_WHY % "date"]
             record = None
             if not found:
                 record = B.find(bank, reading["claim"], reading["point"])
@@ -487,7 +511,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     if why:
         refuse("deck-signatures", why)
     sigs += [("deck-signatures", s) for s in on_deck]
-    sigs.sort(key=lambda s: _field(s[1], "at"))
+    sigs.sort(key=lambda s: check.claim_signature_key(_field(s[1], "action"), _field(s[1], "at")))
     deck_refused, page_said = {}, merged_on_page(dump) if on_deck else {}
     for page, sig in sigs:
         where = "%s/%s" % (page, sig.get("id"))
@@ -497,14 +521,14 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         on_card = page == "deck-signatures"
         kind = None
         if on_card:
-            early = sig["updatedAt"][:19] < dump["deck"]["state"]["since"][:19]
+            early = _second(sig["updatedAt"]) < _second(dump["deck"]["state"]["since"])
             kind = "early" if early else _card_problem(bank, data, raw.get("seen"), page_said)
         if kind == AGAIN:
             continue
         if kind:
             why = "signature of %s: %s" % (data.get("claim"), REFUSED[kind])
         else:
-            bank, why, sub = _signature(bank, data, points, resolver, cache)
+            bank, why, sub = _signature(bank, data, points, resolver, cache, at)
         if why:
             refuse(where, why)
             if on_card:
@@ -630,12 +654,12 @@ def _card_problem(bank, data, seen, page_said):
         return "other"
     if not check.claim_at_ok(at) or record is None:
         return None
-    if page_said.get(cid, "") > at[:19]:
+    if page_said.get(cid, "") > _second(at):
         return "superseded"
     if action == "dispute":
         return None  # it only holds back
-    then = [h for h in record.get("history") or [] if str(h.get("at"))[:19] >= at[:19]]
-    if then and then[0]["at"][:19] == at[:19]:
+    then = [h for h in record.get("history") or [] if _second(h.get("at")) >= _second(at)]
+    if then and _second(then[0]["at"]) == _second(at):
         return AGAIN
     if record.get("standing") in DOUBT or record.get("dispute"):
         return "doubt"
@@ -644,8 +668,19 @@ def _card_problem(bank, data, seen, page_said):
     return "superseded" if then and _says(dict(record, **then[0]), seen) else "changed"
 
 
-def _signature(bank, data, points, resolver, cache):
-    """(bank, why refused or None, sub-topic) after one signature."""
+def _held_already(record, action, at, note):
+    """Whether the claim holds this very edit or comment: a run before read it too."""
+    if action == "edit":
+        return any(
+            check.claim_at_key(h.get("at")) == check.claim_at_key(at)
+            for h in record.get("history") or []
+        )
+    return action == "comment" and {"at": at, "note": note} in (record.get("comments") or [])
+
+
+def _signature(bank, data, points, resolver, cache, run_at):
+    """(bank, why refused or None, sub-topic or None when the bank holds it already) after one
+    signature; `run_at`: the run's time."""
     action, cid, point, at = (
         data.get("action"),
         data.get("claim"),
@@ -665,6 +700,10 @@ def _signature(bank, data, points, resolver, cache):
     note = data.get("note")
     if action in ("dispute", "comment") and not (isinstance(note, str) and note.strip()):
         return bank, "signature: a %s needs its note" % action, None
+    if action not in check.CLAIM_OBJECTIONS and _ahead(at, run_at):
+        return bank, "signature of %s: %s" % (cid, AHEAD_WHY % "at"), None
+    if _held_already(record, action, at, str(note or "").strip()):
+        return bank, None, None
     steps = []
     if action == "sign":
         steps.append({"type": "review", "agree": True, "date": at[:10]})
