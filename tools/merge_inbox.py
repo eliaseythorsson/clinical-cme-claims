@@ -13,7 +13,9 @@ DUMP.json is what the nightly job read from the inbox page and the signing page,
                       [findings, disputed,] engine, checksum}},
                      ...],
      "signatures":  [{"id": "<doc id>", "data": {point, claim, action, note, edit, sign, at}},
-                     ...]}
+                     ...],
+     "deck":        {"audience", "rules", "read", "state", "page": [{"id", "data"}, ...],
+                     "signatures": [{"id", "updatedAt", "data": {..., seen}}, ...]}}
 
 Every submission, oldest `created` first: refused whole when it is not of the format's shape,
 when it does not match its checksum (clinical-cme#498: it reached the inbox retyped, so one
@@ -40,7 +42,23 @@ contested without a signature until it is signed again; edit → `edit` (`fields
 comment → `comment` (`note`, `at`): the pages' contract, as the engine applies signed.json
 (#427). A comment is public by being a signature (a private one is a `private` document of the
 signing page, which the job never reads); the note of a sign, withdraw or dispute is not merged;
-nothing else of a signature document is read. Then check.py's check runs over the whole bank.
+nothing else of a signature document is read. `deck` (clinical-cme#757; optional) holds the
+signatures the owner made on the back of a card in his own flashcard deck. Being his is not
+enough: by default every member who may open a page may write its database. So one counts only
+when nobody else may open the deck now (`audience`, get_artifact's `read`, is "owner"), its
+database's rules (`rules`, as db_rules_get gives them) let only the owner write `signatures` and
+`deck/signing`, and it was last written, by the database's clock (`updatedAt`), after those rules
+came into force (`since` in `state`, the document `deck/signing` as the job found it). `read` is
+the time the job wrote there before it listed them, `state.merged` the last run that merged them:
+those made after `merged` and by `read` are applied with the signing page's in the order of `at`.
+`page` is every signature on the signing page, merged or not: an entry older than one of those
+already in the bank for the same claim is `superseded`, so a run that could not read the deck
+never turns the order round. A sign or an edit counts only while the claim still says what the
+card showed (`seen`), and never lifts a doubt: a contested, disputed, withdrawn or lapsed claim is
+settled on the signing page, which shows why. An edit whose own time is in the claim's history is
+in the bank already and is passed over. `--deck-state-out` writes what the job merges back into
+`deck/signing`: {merged, refused: {<doc id>: {why, reason}}}, those of earlier runs with it. Then
+check.py's check runs over the whole bank.
 
 A submission is a submitter's, so nothing in one may stop the run (clinical-cme#688): a document
 of any JSON type is refused by its shape before anything reads into it, and a submission the
@@ -107,6 +125,18 @@ SUBMISSION_FIELDS = (
     "checksum",
 )
 SIGNATURE_FIELDS = ("point", "claim", "action", "note", "edit", "sign", "at")
+SEEN_FIELDS = ("statement", "locator", "url")  # not the source's title: the merge may correct it
+DECK_ACTIONS = ("sign", "edit", "dispute")
+DECK_PATHS = ("signatures", "deck/signing")
+DOUBT = ("contested", "withdrawn", "lapsed")
+AGAIN = "in the bank already"
+REFUSED = {  # why the bank did not take an entry of the deck, as the card tells its owner
+    "changed": "the claim has changed since the card was written",
+    "doubt": "the claim is in doubt: settle it on your signing page, which shows every reading",
+    "superseded": "a later entry on the claim stands",
+    "early": "it was written before the deck was set up for signing: sign it again",
+    "other": "a card is signed, edited or disputed, nothing else",
+}
 COUNTS = (
     "claims",
     "readings",
@@ -167,6 +197,87 @@ def _submitter(path):
     return (
         parts[1] if len(parts) == 4 and parts[0] == "inbox" and parts[2] == "submissions" else None
     )
+
+
+def rules_ok(rules):
+    """Whether the deck's database lets only its owner read and write DECK_PATHS."""
+    if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+        return False
+    held = set()
+    for r in rules:
+        path = str(r.get("path") or "").strip("/")
+        for p in DECK_PATHS:
+            if path == p or path.startswith(p + "/"):
+                if r.get("read") != "owner" or r.get("write") != "owner":
+                    return False
+                if path == p:
+                    held.add(p)
+    return held == set(DECK_PATHS)
+
+
+def _listed(rows, *times):
+    return isinstance(rows, list) and all(
+        isinstance(r, dict) and all(check.claim_at_ok(r.get(k)) for k in times) for r in rows
+    )
+
+
+def deck_signatures(dump):
+    """(the deck's signatures to merge in this run, why none is read or None) of the dump's `deck`
+    (clinical-cme#757; the comment above), times compared to the second. An entry whose `at` is not
+    a time is among them, and one written before `since`, to be refused by name."""
+    deck = dump.get("deck")
+    if deck is None:
+        return [], None
+    if not isinstance(deck, dict):
+        return [], "deck: not an object"
+    if deck.get("audience") != "owner":
+        return [], "deck: open to others than its owner, so none of its signatures is read"
+    if not rules_ok(deck.get("rules")):
+        return (
+            [],
+            "deck: its database's rules do not keep its signatures to the owner: none is read",
+        )
+    state = deck.get("state") if isinstance(deck.get("state"), dict) else {}
+    since, read, merged = state.get("since"), deck.get("read"), state.get("merged")
+    if not check.claim_at_ok(since) or not check.claim_at_ok(read):
+        return [], "deck: read, and its state's since, are ISO times"
+    if merged is not None and not check.claim_at_ok(merged):
+        return [], "deck: its state's merged, an ISO time or null"
+    if not _listed(deck.get("signatures"), "updatedAt") or not _listed(deck.get("page")):
+        return [], "deck: its signatures with their updatedAt, and page, the signing page's"
+    out = []
+    for sig in deck["signatures"]:
+        at = _field(sig, "at")
+        if check.claim_at_ok(at) and (
+            at[:19] > read[:19] or (merged is not None and at[:19] <= merged[:19])
+        ):
+            continue
+        out.append(sig)
+    return out, None
+
+
+def deck_state(dump, refused):
+    """What the job merges back into `deck/signing`: `merged`, and why each entry still in the deck
+    was not taken, in this run or an earlier one."""
+    deck = dump["deck"]
+    before = deck["state"].get("refused")
+    there = {str(s.get("id")) for s in deck["signatures"]}
+    kept = {k: v for k, v in before.items() if k in there} if isinstance(before, dict) else {}
+    return {"merged": deck["read"], "refused": dict(kept, **refused)}
+
+
+def merged_on_page(dump):
+    """{claim: the time of the latest signing-page entry on it that an earlier run merged}."""
+    now = {str(s.get("id")) for s in dump.get("signatures") or [] if isinstance(s, dict)}
+    out = {}
+    for sig in dump["deck"]["page"]:
+        data = sig.get("data") if isinstance(sig.get("data"), dict) else {}
+        at, cid = data.get("at"), data.get("claim")
+        if str(sig.get("id")) in now or data.get("action") == "comment" or not isinstance(cid, str):
+            continue
+        if data.get("action") in ACTIONS and check.claim_at_ok(at):
+            out[cid] = max(out.get(cid, ""), at[:19])
+    return out
 
 
 def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
@@ -366,16 +477,34 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         for name in ("findings", "disputed"):
             held[name].extend(got["candidates"][name])
 
-    sigs = [s for s in dump.get("signatures") or [] if isinstance(s, dict)]
-    sigs.sort(key=lambda s: _field(s, "at"))
-    for sig in sigs:
-        where = "signatures/%s" % sig.get("id")
+    sigs = [("signatures", s) for s in dump.get("signatures") or [] if isinstance(s, dict)]
+    on_deck, why = deck_signatures(dump)
+    if why:
+        refuse("deck-signatures", why)
+    sigs += [("deck-signatures", s) for s in on_deck]
+    sigs.sort(key=lambda s: _field(s[1], "at"))
+    deck_refused, page_said = {}, merged_on_page(dump) if on_deck else {}
+    for page, sig in sigs:
+        where = "%s/%s" % (page, sig.get("id"))
         out["signatures"].append(where)
         raw = sig.get("data") if isinstance(sig.get("data"), dict) else {}
         data = {k: raw[k] for k in SIGNATURE_FIELDS if k in raw}  # nothing else is read
-        bank, why, sub = _signature(bank, data, points, resolver, cache)
+        on_card = page == "deck-signatures"
+        kind = None
+        if on_card:
+            early = sig["updatedAt"][:19] < dump["deck"]["state"]["since"][:19]
+            kind = "early" if early else _card_problem(bank, data, raw.get("seen"), page_said)
+        if kind == AGAIN:
+            continue
+        if kind:
+            why = "signature of %s: %s" % (data.get("claim"), REFUSED[kind])
+        else:
+            bank, why, sub = _signature(bank, data, points, resolver, cache)
         if why:
             refuse(where, why)
+            if on_card:
+                reason = REFUSED[kind] if kind else why[:300]
+                deck_refused[str(sig.get("id"))] = {"why": kind or "other", "reason": reason}
             continue
         if sub:
             out["signed"] += 1
@@ -402,6 +531,8 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
     problems += unclean + C.read(root, points)[2]
     written = aside["written"] + [p for p in written if p not in aside["written"]]
     out.update(written=written, problems=problems, refused=len(refusals))
+    if dump.get("deck") is not None:
+        out["deck_state"] = None if deck_signatures(dump)[1] else deck_state(dump, deck_refused)
     return out, refusals
 
 
@@ -474,6 +605,40 @@ def next_state(state, summary, at):
     return {"last": at, "merged_ids": kept[-MERGED_IDS_MAX:], "retry": retry}, ended, unread
 
 
+def _says(record, seen):
+    """Whether the bank's claim still says what the card showed (`seen`)."""
+
+    def flat(v):
+        return " ".join(str(v or "").split())
+
+    return isinstance(seen, dict) and all(
+        flat(record.get(k)) == flat(seen.get(k)) for k in SEEN_FIELDS
+    )
+
+
+def _card_problem(bank, data, seen, page_said):
+    """Why an entry made on a card of the owner's deck does not count, one of REFUSED, or AGAIN; None
+    when it does, or when _signature refuses it by name."""
+    action, cid, point, at = (data.get(k) for k in ("action", "claim", "point", "at"))
+    record = B.find(bank, cid, point) if isinstance(cid, str) and isinstance(point, str) else None
+    if action not in DECK_ACTIONS:
+        return "other"
+    if not check.claim_at_ok(at) or record is None:
+        return None
+    if page_said.get(cid, "") > at[:19]:
+        return "superseded"
+    if action == "dispute":
+        return None  # it only holds back
+    then = [h for h in record.get("history") or [] if str(h.get("at"))[:19] >= at[:19]]
+    if then and then[0]["at"][:19] == at[:19]:
+        return AGAIN
+    if record.get("standing") in DOUBT or record.get("dispute"):
+        return "doubt"
+    if _says(record, seen):
+        return None
+    return "superseded" if then and _says(dict(record, **then[0]), seen) else "changed"
+
+
 def _signature(bank, data, points, resolver, cache):
     """(bank, why refused or None, sub-topic) after one signature."""
     action, cid, point, at = (
@@ -538,6 +703,9 @@ def main(argv=None):
         help="a file holding state/merged's data as read; adds next_state",
     )
     parser.add_argument("--state-out", help="with --state: write next_state alone here")
+    parser.add_argument(
+        "--deck-state-out", help="write the deck's next deck/signing here, when the dump has a deck"
+    )
     parser.add_argument("--at", help="the run's time (RUN_AT), ISO; default now")
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     parser.add_argument(
@@ -590,6 +758,9 @@ def main(argv=None):
         if args.state_out:
             with open(args.state_out, "w", encoding="utf-8") as fh:
                 fh.write(dumps(out["next_state"]))
+    if args.deck_state_out and out.get("deck_state"):
+        with open(args.deck_state_out, "w", encoding="utf-8") as fh:
+            fh.write(dumps(out["deck_state"]))
     if args.refusals:
         with open(args.refusals, "w", encoding="utf-8") as fh:
             fh.write(dumps(refusals))

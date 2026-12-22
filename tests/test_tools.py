@@ -774,6 +774,265 @@ class Signatures(Bank):
                 self.assertNotIn("private", text.lower().replace("private or", ""), name)
 
 
+class DeckSignatures(Bank):
+    """clinical-cme#757: what the owner signed on the back of a card in his own flashcard deck."""
+
+    SINCE = "2026-12-01T08:00:00Z"
+    RULES = [
+        {"path": "signatures", "read": "owner", "write": "owner"},
+        {"path": "deck/signing", "read": "owner", "write": "owner"},
+    ]
+    NO = {"note": "Another value."}
+    WORDS = {"statement": "Widgets are tuned twice a week."}
+
+    def on_card(self, n, cid="b1", action="sign", at="2026-12-15T09:00:00.500Z", **fields):
+        b = self.claims().get(cid, {})
+        seen = {k: b.get(k) for k in merge_inbox.SEEN_FIELDS}
+        sig = signature(n, cid, action, at=at, **dict({"seen": seen, "fact": "w/x/y"}, **fields))
+        return dict(sig, updatedAt="2026-12-15T12:00:00Z")
+
+    def deck(self, sigs, now=(), before=(), at="2026-12-16T02:00:00Z", state=None, **deck):
+        """A run whose deck holds `sigs`, with the signing page's new entries `now` and those merged
+        `before`."""
+        page = [*before, *now]
+        doc = {"audience": "owner", "rules": self.RULES, "read": at, "page": page}
+        doc.update(state=dict({"since": self.SINCE}, **(state or {})), signatures=sigs)
+        dump = {"signatures": list(now), "deck": dict(doc, **deck)}
+        return merge_inbox.merge(dump, root=self.root, resolver=resolver, at=at)
+
+    def standing(self, cid="b1"):
+        return self.claims()[cid]["standing"]
+
+    def whys(self, out):
+        return {k: v["why"] for k, v in out["deck_state"]["refused"].items()}
+
+    def test_a_signature_on_a_card_reaches_the_bank_as_one_on_the_signing_page(self):
+        out, refusals = self.deck([self.on_card(1)])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        b1 = self.claims()["b1"]
+        self.assertEqual((b1["standing"], b1["signed"]), ("signed", "2026-12-15"))
+        self.assertEqual(out["signatures"], ["deck-signatures/g1"])
+        self.assertEqual(out["deck_state"], {"merged": "2026-12-16T02:00:00Z", "refused": {}})
+
+    def test_a_deck_that_others_may_open_or_write_signs_nothing(self):
+        for deck in (
+            {"audience": "org"},
+            {"audience": None},
+            {"rules": []},
+            {"rules": None},
+            {"rules": self.RULES[:1]},
+            {"rules": [dict(self.RULES[0], write="interact"), self.RULES[1]]},
+            {"rules": [{"path": "signatures", "write": "owner"}, self.RULES[1]]},
+            {"rules": self.RULES + [{"path": "signatures/g1", "read": "view", "write": "admin"}]},
+            {"read": None},
+            {"state": {"since": None}},
+            {"state": {"merged": "soon"}},
+            {"page": None},
+            {"page": ["x"]},
+            {"signatures": {}},
+            {"signatures": [signature(1, "b1", "sign")]},  # no updatedAt
+        ):
+            out, refusals = self.deck([self.on_card(1, who="owner")], **deck)
+            self.assertIsNone(out["deck_state"], deck)
+            self.assertEqual([r["submission"] for r in refusals], ["deck-signatures"])
+            self.assertEqual(self.standing(), "checked")
+        out, _ = self.merge()
+        self.assertNotIn("deck_state", out)
+        # other rules beside them do no harm
+        self.deck([self.on_card(1)], rules=[{"path": "", "read": "view"}] + self.RULES)
+        self.assertEqual(self.standing(), "signed")
+
+    def test_what_was_written_before_the_rules_were_in_force_is_refused_by_name(self):
+        early = dict(self.on_card(1), updatedAt="2026-12-01T07:59:59Z")
+        out, refusals = self.deck([early])
+        self.assertEqual(self.standing(), "checked")
+        self.assertEqual([r["submission"] for r in refusals], ["deck-signatures/g1"])
+        self.assertEqual(self.whys(out), {"g1": "early"})
+        self.assertIn("sign it again", out["deck_state"]["refused"]["g1"]["reason"])
+        out, _ = self.deck([dict(self.on_card(2), updatedAt=self.SINCE)])  # in that very second
+        self.assertEqual((self.standing(), self.whys(out)), ("signed", {}))
+
+    def test_only_what_was_made_since_the_last_merge_and_by_the_read(self):
+        state = {"read": "2026-12-15T10:00:00Z", "merged": "2026-12-15T09:00:00Z"}
+        sigs = [
+            self.on_card(1),  # in the second of the last merge: in the bank already
+            self.on_card(2, "b2", at="2026-12-16T02:00:01.000Z"),  # the page still offers its undo
+        ]
+        out, refusals = self.deck(sigs, state=state)
+        self.assertEqual((out["signatures"], refusals), ([], []))
+        # read by a preparation meanwhile, but not merged: merged now
+        out, _ = self.deck([self.on_card(3, at="2026-12-15T09:00:01.000Z")], state=state)
+        self.assertEqual(out["signed"], 1)
+
+    def test_a_claim_changed_since_the_card_was_written_is_not_signed(self):
+        old = dict(self.on_card(1)["data"]["seen"], statement="Widgets are tuned once a month.")
+        sigs = [
+            self.on_card(1, seen=old),
+            self.on_card(2, seen=None),
+            self.on_card(3, action="edit", edit={"locator": "Table 9"}, sign=True, seen=old),
+            self.on_card(4, "nope"),
+            self.on_card(5, action="comment", note="Hello."),
+            self.on_card(6, action="withdraw"),
+        ]
+        out, refusals = self.deck(sigs)
+        self.assertEqual(self.standing(), "checked")
+        self.assertEqual(
+            self.whys(out),
+            {
+                "g1": "changed",
+                "g2": "changed",
+                "g3": "changed",
+                "g4": "other",
+                "g5": "other",
+                "g6": "other",
+            },
+        )
+        self.assertEqual(len(refusals), 6)
+        # edited before he signed the old words: refused, not taken for a later edit
+        page = [
+            signature(6, "b2", "edit", at="2026-12-15T07:00:00Z", edit=self.WORDS, sign=False),
+            signature(7, "nope", "sign"),
+        ]
+        out, _ = self.deck([self.on_card(8, "b2")], page)
+        self.assertEqual(self.whys(out), {"g8": "changed"})
+        self.deck([self.on_card(9, action="dispute", seen=old, **self.NO)])
+        self.assertEqual(self.standing(), "contested")  # it only holds back
+
+    def test_a_run_that_did_not_read_the_deck_does_not_turn_the_order_round(self):
+        """The review's probe: signed on the card at 09:00, disputed on the signing page at 10:00."""
+        for skipped in ({"audience": "org"}, None):
+            self.setUp()
+            sig = self.on_card(1)
+            later = signature(2, "b1", "dispute", at="2026-12-15T10:00:00Z", **self.NO)
+            if skipped:
+                self.deck([sig], [later], **skipped)
+            else:
+                self.merge(signatures=[later])
+            self.assertEqual(self.standing(), "contested")
+            out, _ = self.deck([sig], before=[later], at="2026-12-23T02:00:00Z")
+            self.assertEqual((self.standing(), self.whys(out)), ("contested", {"g1": "superseded"}))
+        # nor a dispute made on the card before he signed the claim there
+        self.setUp()
+        wrong = self.on_card(3, action="dispute", **self.NO)
+        signed = signature(4, "b1", "sign", at="2026-12-15T10:00:00Z")
+        self.merge(signatures=[signed])
+        out, _ = self.deck([wrong], before=[signed])
+        self.assertEqual((self.standing(), self.whys(out)), ("signed", {"g3": "superseded"}))
+        # one made there earlier, a comment, or one of another claim stands in no one's way
+        before = [
+            signature(5, "b1", "sign", at="2026-12-15T08:00:00Z"),
+            signature(6, "b1", "comment", at="2026-12-15T11:00:00Z", note="Fine."),
+            signature(7, "b2", "sign", at="2026-12-15T11:00:00Z"),
+        ]
+        self.deck([wrong], before=before)
+        self.assertEqual(self.standing(), "contested")
+
+    def test_a_signature_on_a_card_never_lifts_a_doubt(self):
+        for standing in ("contested", "withdrawn", "lapsed"):
+            self.write(
+                "claims/RHEUM/RHEUM-01b.jsonl", [claim("b1", round=WRITER, standing=standing)]
+            )
+            sigs = [
+                self.on_card(1),
+                self.on_card(2, action="edit", edit={"locator": "Table 9"}, sign=True),
+            ]
+            out, _ = self.deck(sigs)
+            self.assertEqual(self.standing(), standing)
+            self.assertEqual(self.whys(out), {"g1": "doubt", "g2": "doubt"})
+            self.assertIn("signing page", out["deck_state"]["refused"]["g1"]["reason"])
+        # an open dispute of the same run, whichever page holds it
+        self.setUp()
+        early = signature(2, "b1", "dispute", at="2026-12-15T08:00:00Z", **self.NO)
+        out, _ = self.deck([self.on_card(1)], [early])
+        self.assertEqual((self.standing(), self.whys(out)), ("contested", {"g1": "doubt"}))
+
+    def test_the_later_entry_of_one_run_stands_whichever_page_holds_it(self):
+        early, late = "2026-12-15T09:00:00.000Z", "2026-12-15T10:00:00.000Z"
+        self.deck(
+            [self.on_card(3, "b2", at=early)], [signature(4, "b2", "dispute", at=late, **self.NO)]
+        )
+        self.assertEqual(self.standing("b2"), "contested")
+        self.deck(
+            [self.on_card(1, action="dispute", at=late, **self.NO)],
+            [signature(2, "b1", "sign", at=early)],
+        )
+        self.assertEqual(self.standing(), "contested")
+
+    def test_both_pages_entries_of_one_run_are_applied_in_the_order_of_their_times(self):
+        early, late = "2026-12-15T09:00:00.000Z", "2026-12-15T10:00:00.000Z"
+        edit = self.on_card(1, action="edit", at=early, edit=self.WORDS, sign=True)
+        out, _ = self.deck([edit], [signature(2, "b1", "sign", at=late)])
+        self.assertEqual(
+            (self.whys(out), self.claims()["b1"]["statement"]), ({}, *self.WORDS.values())
+        )
+        page = signature(3, "b2", "edit", at=late, edit=self.WORDS, sign=True)
+        out, _ = self.deck([self.on_card(4, "b2", at=early)], [page])
+        self.assertEqual((self.whys(out), self.standing("b2")), ({}, "signed"))
+        # the latest of those merged before counts, in whatever order the page lists them
+        before = [
+            signature(5, "b1", "sign", at="2026-12-16T09:00:00Z"),
+            signature(6, "b1", "sign", at="2026-12-15T07:00:00Z"),
+        ]
+        out, _ = self.deck([self.on_card(7)], before=before)
+        self.assertEqual(self.whys(out), {"g7": "superseded"})
+
+    def test_entries_merged_twice_change_nothing(self):
+        """`deck/signing` could not be written after the merge: the next run meets them again."""
+        full = {"fulltext_url": "https://example.org/full"}
+        for edit in (self.WORDS, full):
+            self.setUp()
+            sigs = [
+                self.on_card(1, at="2026-12-15T08:00:00.000Z"),
+                self.on_card(2, action="edit", edit=edit, sign=True),
+            ]
+            self.deck(sigs)
+            first = self.claims()
+            self.assertEqual(len(first["b1"]["history"]), 1)
+            out, _ = self.deck(sigs)
+            self.assertNotIn("g2", self.whys(out))
+            self.assertEqual(self.claims(), first)
+        self.setUp()
+        sigs = [self.on_card(1)]
+        self.deck(sigs)
+        rows = list(self.claims().values())
+        rows[0]["standing"] = "contested"  # the weekly rule demoted it since
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        self.deck(sigs)
+        self.assertEqual(self.standing(), "contested")
+
+    def test_an_entry_that_a_later_edit_followed_is_said_to_be_superseded(self):
+        sigs = [
+            self.on_card(1, at="2026-12-15T08:00:00.000Z"),
+            self.on_card(2, action="edit", edit=self.WORDS, sign=True),
+        ]
+        self.deck([sigs[1]])
+        out, _ = self.deck(sigs)
+        self.assertEqual(self.whys(out), {"g1": "superseded"})
+
+    def test_what_was_refused_before_is_still_said(self):
+        old = {"g9": {"why": "doubt", "reason": "x"}, "gone": {"why": "doubt", "reason": "x"}}
+        state = {"merged": "2026-12-15T23:00:00Z", "refused": old}
+        out, _ = self.deck([self.on_card(9)], state=state)
+        self.assertEqual(out["deck_state"]["refused"], {"g9": old["g9"]})
+
+    def test_the_command_writes_the_decks_next_state(self):
+        out = os.path.join(self.root, "deck.json")
+        dump = os.path.join(self.root, "dump.json")
+        good = {"audience": "owner", "rules": self.RULES, "read": AT, "page": [], "signatures": []}
+        good["state"] = {"since": self.SINCE}
+        for deck, there in ((dict(good, audience="org"), False), (good, True)):
+            with open(dump, "w", encoding="utf-8") as fh:
+                json.dump({"deck": deck}, fh)
+            with contextlib.redirect_stdout(io.StringIO()):
+                merge_inbox.main(
+                    [dump, "--root", self.root, "--no-resolve", "--deck-state-out", out]
+                )
+            self.assertEqual(os.path.exists(out), there)
+        with open(out, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), {"merged": AT, "refused": {}})
+
+
 class Demote(Bank):
     def test_three_later_disagreements_demote_a_signed_claim(self):
         self.write(
