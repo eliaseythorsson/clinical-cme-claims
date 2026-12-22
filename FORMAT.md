@@ -264,6 +264,7 @@ replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
     python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
@@ -272,6 +273,23 @@ and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_ki
 `excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
 `point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
 are written as ordinary readings, one a line, into a file of their own.
+
+Until 72 claims of a kind have been read, a **dose** and a **threshold** each get two fifths of the
+sample (20 of 50 each; the size stays `--n`, and every other kind keeps at least one), so that their
+own error rate becomes known (clinical-cme#756); then each goes back to its share of the pool.
+
+`rates` prints how often a later reader disagreed, by kind of claim, and writes nothing. It counts
+claims, not readings: of the claims with a reading, those with at least one that disagrees, with the
+exact 95% interval (Clopper-Pearson) and `enough_read`, false under 72 claims read ("too few to
+say": with 72 read and none differing, the interval ends just under 5%, the passage pass's own stop
+rule). **Enough read is not safe**: one that differs of 72 leaves up to 7.5% wrong not ruled out, and
+the line says so. Beside the rate, not in it: how many of the claims read a physician later withdrew,
+and how many he later edited. It says whose claims were read (`origin`): a figure from claims written
+from the library's text says nothing of those a round wrote from the web. The total is of the claims
+read, not the bank's own rate, since doses and thresholds are sampled above their share. `lines`
+holds all of it as one line each, for the weekly report. A claim whose page the reader could not find
+has no reading; readings in `quarantine/` are counted apart and named; and a bank the check refuses
+gets no figure (exit 2), since a disagreement could be on the refused line.
 
 `file --readings FILE` files them (clinical-cme#687): each reading is counted on its claim by the
 format's own transition (`claims_reduce` `read`), as the nightly merge counts a submission's, so

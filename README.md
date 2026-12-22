@@ -20,7 +20,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   clean (FORMAT.md, "Lines set aside"). Nothing under `quarantine/` is read by the check or a
   round
 - `tools/audit.py`: the weekly audit (clinical-cme#457): `sample` draws 50 claims for a reader to
-  check against their source, stratified by kind, leaving out those read in the last 8 weeks;
+  check against their source, stratified by kind, leaving out those read in the last 8 weeks
+  (doses and thresholds get more of it until enough of them are read);
+  `rates` reports how often a later reader disagreed, by kind of claim (clinical-cme#756);
   `file` files the readings that come back through the format's own transition, which raises
   or contests the standings (clinical-cme#687);
   `lapse` lapses the recommendation and threshold claims of a guideline with a new edition: one
