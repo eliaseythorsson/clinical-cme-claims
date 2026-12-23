@@ -555,6 +555,24 @@ def _claim_string(value):
     return isinstance(value, str) and value.strip() != ""
 
 
+def claims_signed_on(claims):
+    """The day a physician had signed what a card on the bank's `claims` states, or None: every
+    claim that needs a signature or states a figure is signed or, when none does, every claim. The
+    latest of their days."""
+
+    def figure(c):
+        src = c.get("source") if isinstance(c.get("source"), dict) else {}
+        return claim_figures(c.get("statement"), src.get("year"))
+
+    need = [c for c in claims if claim_needs_signature(c) or figure(c)] or list(claims)
+    if not need or any(
+        c.get("standing") != "signed" or c.get("dispute") or not claim_date_ok(c.get("signed"))
+        for c in need
+    ):
+        return None
+    return max(c["signed"] for c in need)
+
+
 def claim_date_ok(value):
     """True for a day of the calendar written YYYY-MM-DD: 2026-99-99 has the shape and is none."""
     if not (isinstance(value, str) and CLAIM_DATE_RE.match(value)):
