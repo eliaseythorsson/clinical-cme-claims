@@ -41,9 +41,11 @@ are and let `tools/merge_inbox.py` decide.
 4. On the signing page: `db_list` `signatures` (every page) and keep those whose `updatedAt` is
    after `last`; keep the whole list too (step 6's `page`). Read no other collection or file of the signing page: private comments and
    source passages live there and must never leave it.
-4a. The owner may also sign on the back of a card in his flashcard deck (clinical-cme#757). Find
-   it with `list_artifacts`, `query` `CME Flashcards` and `paged` true, **to the last page**: his
-   own (`mine`), titled exactly `CME Flashcards`, and not `soft_deleted`. The list read to its end
+4a. The owner may also sign on the back of a card in his flashcard deck (clinical-cme#757). His cards
+   live on his main page, **Clinical CME**, since 2026-12-23 (clinical-cme#791); the older page
+   `CME Flashcards` is closed, was never set up for signing and is not read. "The deck" below is the main page. Find
+   it with `list_artifacts`, `query` `Clinical CME` and `paged` true, **to the last page**: his
+   own (`mine`), titled exactly `Clinical CME` (others only begin so), and not `soft_deleted`. The list read to its end
    and holding none: there is no deck, go on without `deck`. More than one: "could not be read",
    below, saying so. A list that fails, or that you did not read to its end, is "could not be read",
    **never "no deck"**. Then, in this order:
