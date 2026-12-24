@@ -635,7 +635,8 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
             refused.append({"line": n, "claim": cid, "point": reading["point"], "why": [text]})
             continue
         new.append(json.loads(check.claim_reading_line(reading)))
-        if B.find(bank, cid, reading["point"])["standing"] != record["standing"]:
+        now = B.find(bank, cid, reading["point"])
+        if any(now.get(k) != record.get(k) for k in ("standing", "same_fact")):
             touched.add(sub)
     changed = {"corroborated": [], "contested": []}
     for c in bank["claims"]:

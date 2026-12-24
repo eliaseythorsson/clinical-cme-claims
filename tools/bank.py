@@ -106,7 +106,15 @@ def find(bank, cid, point=None):
 def write_bank(bank, order, subtopics, new_readings=(), root=ROOT, gone=()):
     """Write the claims files of `subtopics` from `bank` (the file's claims in their order, new
     ones after them) and append `new_readings` to their readings files, each first without the
-    readings of `gone`. Returns the paths written, relative to `root`."""
+    readings of `gone`. Returns the paths written, relative to `root`. The claims that state the
+    same fact are worked out again first (check.claims_same_fact, clinical-cme#796), over the whole
+    bank, and the files of those that changed are written too: one of the two may lie in a file
+    that the run did not touch."""
+    bank, alike = check.claims_same_fact(bank)
+    alike = set(alike) | set(bank.get("alike") or ())
+    subtopics = set(subtopics) | {
+        check.claim_subtopic(str(c.get("point"))) for c in bank["claims"] if c["id"] in alike
+    }
     written = []
     by_sub = {}
     for c in bank["claims"]:

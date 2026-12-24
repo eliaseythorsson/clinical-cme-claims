@@ -42,13 +42,16 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
 | `type` | Optional: the kind of document it comes from, which must fit the tier: `guideline` or `product text` (1), `trial` or `systematic review` (2), `review` or `teaching` (3) |
 | `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or a guideline's tag; empty when the source cites none, left out when that is not known |
+| `authors` | Optional: every author of the document (at most 200), each as `Surname AB`; a body only when no person is named; left out when the page does not say, never `et al.` |
+| `ids` | Optional: the document's own `doi:10...` and `pmid:<number>`, one of each at most |
+| `same_fact` | Optional, the bank's own: the claims that a reader judged to state the same fact, each `{"claim", "point", "round", "date", "counts"}`: the other claim, the reading that judged it, and whether the two corroborate each other now (below); never in a submission |
 | `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
 | `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
-A claim without `type`, `rests_on` and `endorsed` is valid and reads as before; it never counts as
-endorsed, nor as independent of another (clinical-cme#794). An engine from before these fields refuses
+A claim without `type`, `rests_on`, `authors`, `ids`, `same_fact` and `endorsed` is valid and reads as before; it never counts as
+endorsed, nor as independent of another (clinical-cme#794, #796). An engine from before these fields refuses
 a bank file that holds one of them, and says how to go on without that sub-topic's claims.
 
 No other field is allowed: nothing about a learner goes into the bank.
@@ -90,10 +93,20 @@ readings outnumber those that agree (a reading dated on the signature's day coun
 only readings after the latest signature count); until it is signed again it may do only what a corroborated
 claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
-independent source before it is taught; a tier 3 claim carries a key only with that second source
-and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
+independent source before it is taught, and a tier 3 claim carries a key only with one ("Two
+sources", below). A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
 round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
+
+## Two sources
+
+Two claims corroborate each other (`same_fact`, `counts` true) when a reader judged that they state
+the same fact, both are `corroborated` or `signed`, and their documents are shown to be independent:
+another document, no author in common, neither resting on the other, no study or guideline in common
+(`claim_not_independent`). What is missing on either side is not shown. The tools work it out again
+over the whole bank each time they write it. A physician's edit of either claim ends the judgement.
+A shared `fact` label settles nothing. It is no reading of a dose, threshold or figure, and a
+contested claim stays contested (clinical-cme#796, ADR 0033).
 
 ## Readings
 
@@ -107,6 +120,7 @@ line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
 | `round` | The round that read it, as an anonymous hash (16 to 64 lowercase hex digits), never a name |
 | `date` | The date it was read, `YYYY-MM-DD` |
 | `verdict` | `agree` or `disagree` |
+| `same_as` | Optional, only when it agrees: another claim of the bank, `<id>@<point>`, that the reader judged to state the same fact |
 | `says` | Only when it disagrees, and then required: what it read there, in its own words, plain text, at most 500 characters |
 
 A round reads a claim once, and the round that wrote a claim (its `round`) does not read it.
