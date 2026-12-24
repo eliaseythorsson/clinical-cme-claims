@@ -141,7 +141,7 @@ class Submissions(Bank):
             claim("n2", tier=1, type="review"),
             claim("n3", tier=3, type="review", rests_on=["pmid:12"]),
         ]
-        out = self.merge([submission(1, "ab" * 8, rows)])
+        out, _ = self.merge([submission(1, "ab" * 8, rows)])
         self.assertEqual(out["claims"], 1)
         held = self.claims()
         self.assertEqual(sorted(held), ["b1", "b2", "n3"])
