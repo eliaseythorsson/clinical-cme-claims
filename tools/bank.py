@@ -62,7 +62,9 @@ def read_bank(root=ROOT, points=None, partial=False):
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
             if folder == check.BANK_FOLDER:
-                found, refused = check.read_bank_file(text, points=points, point=sub)
+                found, refused = check.read_bank_file(
+                    text, points=points, point=sub, subjects=check.load_subjects()
+                )
                 claims.extend(found)
                 order[sub] = [c["id"] for c in found]
             else:

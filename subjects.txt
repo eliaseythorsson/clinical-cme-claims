@@ -1,0 +1,2295 @@
+# The labels of clinical-cme's subject list, one a line, which a claim's `subjects`
+# are held to. Cut from eliaseythorsson/clinical-cme at f2dd616747a635793b23d1b4804ef25a03fcead1,
+# plugins/clinical-cme/skills/clinical-cme/templates/subjects*.json, by
+#   python3 check.py --cut-subjects <clinical-cme>/plugins/clinical-cme/skills/clinical-cme/templates/subjects*.json --commit <sha>
+# Refresh it the same way when the list changes. A label taken off the list makes
+# every claim that has it refused: change those claims in the same pull request.
+4ts score
+abaloparatide
+abatacept
+abdominal aortic aneurysm
+abdominal compartment syndrome
+abdominal pain
+abnormal liver test
+abnormal uterine bleeding
+abscess
+accidental fall
+ace inhibitor
+acetazolamide
+acetylcysteine
+achalasia
+aciclovir
+acid-base disturbance
+acinetobacter
+acitretin
+acquired haemophilia
+acromegaly
+active vitamin d
+acute aortic syndrome
+acute chest syndrome
+acute cholangitis
+acute cholecystitis
+acute colonic pseudo-obstruction
+acute coronary syndrome
+acute exacerbation of interstitial lung disease
+acute fatty liver of pregnancy
+acute flaccid paralysis
+acute generalised exanthematous pustulosis
+acute heart failure
+acute interstitial nephritis
+acute kidney injury
+acute limb ischaemia
+acute liver failure
+acute liver injury
+acute lymphoblastic leukaemia
+acute monoarthritis
+acute mountain sickness
+acute myeloid leukaemia
+acute pancreatitis
+acute promyelocytic leukaemia
+acute respiratory distress syndrome
+acute severe asthma
+acute severe ulcerative colitis
+acute symptomatic seizure
+acute tubular necrosis
+acute visual loss
+acute-on-chronic liver failure
+adamts13
+adenosine
+adolescent
+adrenal crisis
+adrenal disease
+adrenal incidentaloma
+adrenal insufficiency
+adrenalectomy
+adrenaline
+adrenaline auto-injector
+adrenocortical carcinoma
+adult-onset still's disease
+advanced heart failure
+adverse drug reaction
+agitation
+air embolism
+air travel
+airway management
+ajmaline
+akathisia
+al amyloidosis
+albumin infusion
+albuminuria
+alcohol
+alcohol biomarker
+alcohol use disorder
+alcohol withdrawal
+alcohol-related hepatitis
+alcohol-related liver disease
+alcoholic cardiomyopathy
+alcoholic ketoacidosis
+aldosterone
+alemtuzumab
+alendronate
+alfacalcidol
+alk inhibitor
+allergic bronchopulmonary aspergillosis
+allergic rhinitis
+allergy
+allopurinol
+alopecia
+alpha-1 antitrypsin deficiency
+alport syndrome
+alteplase
+altered mental status
+altitude illness
+alzheimer's disease
+ambrisentan
+ambulatory ecg monitoring
+amenorrhoea
+amikacin
+amiloride
+aminoglycoside
+amiodarone
+amiodarone-induced thyroid dysfunction
+amitriptyline
+amlodipine
+amniotic fluid embolism
+amoebiasis
+amoxicillin
+amoxicillin-clavulanate
+ampc beta-lactamase
+amphetamine toxicity
+amphotericin b
+ampicillin
+ampicillin-sulbactam
+amyloidosis
+anaemia
+anaemia of chronic disease
+anaemia of chronic kidney disease
+anaerobic infection
+anaesthesia
+anakinra
+analgesia
+anaphylaxis
+anca
+anca-associated vasculitis
+andexanet alfa
+androgen deprivation therapy
+aneurysm
+angina
+angioedema
+angiography
+angiotensin ii
+angiotensin receptor blocker
+anidulafungin
+anion gap
+ankle-brachial index
+anorexia nervosa
+anthracycline
+anthrax
+anti-cd38 antibody
+anti-dsdna
+anti-factor xa level
+anti-gbm disease
+anti-inflammatory drug
+antiarrhythmic drug
+antibiotic
+antibiotic duration
+antibiotic prophylaxis
+antibiotic stewardship
+antibody deficiency
+anticancer drug
+anticholinergic burden
+anticholinergic drug
+anticholinergic toxicity
+anticoagulant reversal
+anticoagulation
+anticoagulation in chronic kidney disease
+antidepressant
+antidepressant discontinuation syndrome
+antidote
+antiemetic
+antifibrotic drug
+antifungal drug
+antihistamine
+antihypertensive drug
+antimicrobial resistance
+antinuclear antibody
+antiphospholipid syndrome
+antiplatelet therapy
+antipsychotic
+antiretroviral therapy
+antiseizure medication
+antisynthetase syndrome
+antithrombin deficiency
+antithrombotic therapy
+antithymocyte globulin
+antithyroid drug
+antituberculosis drug
+antiviral drug
+anxiety disorder
+aortic aneurysm
+aortic disease
+aortic dissection
+aortic regurgitation
+aortic stenosis
+aortic valve replacement
+apixaban
+aplastic anaemia
+appendicitis
+appetite loss
+apremilast
+aprocitentan
+argatroban
+arginine vasopressin deficiency
+arginine vasopressin resistance
+aromatase inhibitor
+arrhythmia
+arrhythmogenic right ventricular cardiomyopathy
+arterial blood gas
+arterial catheter
+arteriovenous malformation
+artesunate
+arthritis
+artificial intelligence
+ascites
+aspergillosis
+aspiration pneumonia
+aspirin
+aspirin-exacerbated respiratory disease
+assisted dying
+asthma
+asthma biologic
+asymptomatic bacteriuria
+asymptomatic inpatient hypertension
+ataxia
+atherosclerosis
+atlantoaxial subluxation
+atopic dermatitis
+atorvastatin
+atrial fibrillation
+atrial flutter
+atrial septal defect
+atrial tachycardia
+atrioventricular block
+atropine
+atypical pneumonia
+autism
+autoimmune disease
+autoimmune encephalitis
+autoimmune haemolytic anaemia
+autoimmune hepatitis
+autoimmune pancreatitis
+autoinflammatory disease
+autonomic failure
+av nodal re-entrant tachycardia
+av re-entrant tachycardia
+avacopan
+avascular necrosis
+azacitidine
+azathioprine
+azithromycin
+azole antifungal
+aztreonam
+babesiosis
+back pain
+bacterial infection
+bacterial vaginosis
+bariatric surgery
+barrett's oesophagus
+bartonella
+basal cell carcinoma
+basal insulin
+basilar artery occlusion
+bedaquiline
+behavioural and psychological symptoms of dementia
+behçet disease
+belimumab
+bell's palsy
+bempedoic acid
+benign paroxysmal positional vertigo
+benign prostatic hyperplasia
+benralizumab
+benzbromarone
+benzodiazepine
+benzodiazepine overdose
+benzodiazepine withdrawal
+bereavement
+beta-blocker
+beta-blocker overdose
+beta-d-glucan
+beta-lactam
+betamethasone
+bevacizumab
+bezlotoxumab
+bicuspid aortic valve
+bile acid diarrhoea
+bile acid sequestrant
+bile duct stone
+biliary disease
+bimekizumab
+biologic therapy
+biopsy
+biphasic anaphylaxis
+bipolar disorder
+bisoprolol
+bisphosphonate
+bite wound
+bivalirudin
+bk virus
+bladder cancer
+bleeding risk
+bleomycin
+blistering disease
+blood culture
+blood film
+blood glucose
+blood pressure
+blood product
+blood test
+bloodstream infection
+body weight
+bone and joint infection
+bone densitometry
+bone marrow examination
+bone metastasis
+bone scintigraphy
+bortezomib
+botulism
+bowel obstruction
+bowel perforation
+bowel resection
+bradycardia
+braf/mek inhibitor
+brain abscess
+brain death
+brain metastasis
+brain tumour
+breast cancer
+breast disease
+breastfeeding
+bromocriptine
+bronchiectasis
+bronchodilator
+bronchoscopy
+brucellosis
+brugada syndrome
+btk inhibitor
+budd-chiari syndrome
+budesonide
+bulimia nervosa
+bullous pemphigoid
+bumetanide
+bundle branch block
+buprenorphine
+bupropion
+burn
+c-peptide
+c-reactive protein
+c1 inhibitor
+caesarean section
+calcineurin inhibitor
+calciphylaxis
+calcitriol
+calcium
+calcium channel blocker
+calcium channel blocker overdose
+calcium pyrophosphate deposition disease
+calcium replacement
+campylobacter
+cancer
+cancer of unknown primary
+cancer pain
+cancer screening
+cancer staging
+cancer survivorship
+cancer treatment
+cancer treatment toxicity
+cancer-associated thrombosis
+candesartan
+candida
+candidaemia
+cangrelor
+cannabinoid hyperemesis syndrome
+cannabis
+capillary refill time
+caplacizumab
+car t-cell therapy
+carbamazepine
+carbapenem
+carbapenem-resistant enterobacterales
+carbimazole
+carbon monoxide poisoning
+carboplatin
+carcinoid syndrome
+cardiac amyloidosis
+cardiac arrest
+cardiac device infection
+cardiac implantable electronic device
+cardiac mri
+cardiac output
+cardiac pacing
+cardiac rehabilitation
+cardiac resynchronisation therapy
+cardiac sarcoidosis
+cardiac surgery
+cardiac syncope
+cardiac tamponade
+cardiac tumour
+cardio-oncology
+cardiogenic shock
+cardiomyopathy
+cardiopulmonary exercise testing
+cardiopulmonary resuscitation
+cardiorenal syndrome
+cardiovascular disease
+cardiovascular risk assessment
+cardiovascular risk factor
+cardioversion
+care home
+caregiver
+carotid artery stenosis
+carotid endarterectomy
+carotid sinus syndrome
+carpal tunnel syndrome
+carvedilol
+caspofungin
+cast nephropathy
+castleman disease
+cataract
+catastrophic antiphospholipid syndrome
+catatonia
+catecholaminergic polymorphic ventricular tachycardia
+catheter
+catheter ablation
+catheter infection prevention
+catheter-associated urinary tract infection
+catheter-directed therapy
+catheter-related bloodstream infection
+cauda equina syndrome
+cdk4/6 inhibitor
+cefalexin
+cefazolin
+cefepime
+cefiderocol
+cefixime
+cefotaxime
+cefoxitin
+cefpodoxime
+ceftaroline
+ceftazidime
+ceftazidime-avibactam
+ceftibuten
+ceftolozane-tazobactam
+ceftriaxone
+cefuroxime
+celecoxib
+cellulitis
+central nervous system infection
+central nervous system lymphoma
+central sleep apnoea
+central venous catheter
+cephalosporin
+cerebral amyloid angiopathy
+cerebral aneurysm
+cerebral salt wasting
+cerebral vasospasm
+cerebral venous thrombosis
+cervical artery dissection
+cervical cancer
+cervical cancer screening
+cervical myelopathy
+cgrp antagonist
+cha2ds2-vasc score
+charcot foot
+chemotherapy
+chemotherapy-induced nausea and vomiting
+chemotherapy-induced peripheral neuropathy
+chest drain
+chest pain
+chest x-ray
+chikungunya
+child-pugh score
+chlamydia
+chloramphenicol
+chlortalidone
+cholangiocarcinoma
+cholecalciferol
+cholecystectomy
+cholera
+cholestasis
+cholesterol embolism
+cholinesterase inhibitor
+chronic coronary syndrome
+chronic diarrhoea
+chronic fatigue syndrome
+chronic hepatitis b
+chronic kidney disease
+chronic limb-threatening ischaemia
+chronic lymphocytic leukaemia
+chronic myeloid leukaemia
+chronic obstructive pulmonary disease
+chronic pain
+chronic pancreatitis
+chronic thromboembolic pulmonary hypertension
+ciclosporin
+cidp
+cinacalcet
+ciprofloxacin
+cirrhosis
+citalopram
+ckd-mineral and bone disorder
+clarithromycin
+clindamycin
+clinical deterioration
+clinical examination
+clinical sign
+clomipramine
+clonal haematopoiesis
+clonazepam
+clonidine
+clopidogrel
+clostridioides difficile infection
+cloxacillin
+clozapine
+clubbing
+cluster headache
+coagulase-negative staphylococcus
+coagulation test
+coagulopathy
+coarctation of the aorta
+cocaine toxicity
+coccidioidomycosis
+codeine
+coeliac disease
+cognition
+cognitive screening test
+colchicine
+cold agglutinin disease
+colesevelam
+colistin
+colitis
+colonic disease
+colonoscopy
+colorectal cancer
+colorectal cancer screening
+colorectal polyp
+coma
+combined hormonal contraception
+common variable immunodeficiency
+communication
+community-acquired pneumonia
+compartment syndrome
+complement inhibitor
+complement level
+complex regional pain syndrome
+complicated urinary tract infection
+comprehensive geriatric assessment
+compression stocking
+compression ultrasonography
+computed tomography
+congenital adrenal hyperplasia
+congenital heart disease
+congenital long qt syndrome
+congestion
+connective tissue disease
+connective tissue disease-associated interstitial lung disease
+consent
+constipation
+constrictive pericarditis
+contact dermatitis
+continuous glucose monitoring
+continuous positive airway pressure
+continuous renal replacement therapy
+contraception
+contraindication
+contrast agent
+contrast-associated acute kidney injury
+copd exacerbation
+cor pulmonale
+coronary artery bypass grafting
+coronary artery calcium
+coronary artery disease
+coronary ct angiography
+coronary revascularisation
+coronary stent
+corticosteroid
+corticosteroid adverse effect
+corticosteroid in septic shock
+cortisol testing
+cough
+covid-19
+covid-19 vaccine
+cox-2 inhibitor
+cranial nerve palsy
+creatine kinase
+creutzfeldt-jakob disease
+cricothyroidotomy
+criteria
+critical care
+critical illness weakness
+crohn's disease
+cryoglobulinaemia
+cryptococcal meningitis
+cryptogenic stroke
+crystalloid
+ct angiography
+ct perfusion
+ct pulmonary angiography
+curb-65 score
+cushing syndrome
+cutaneous lymphoma
+cutaneous squamous cell carcinoma
+cutaneous vasculitis
+cyanide poisoning
+cyclophosphamide
+cyproheptadine
+cystic fibrosis
+cystitis
+cystoscopy
+cytokine release syndrome
+cytomegalovirus
+cytopenia
+d-dimer
+dabigatran
+dalbavancin
+dalteparin
+dantrolene
+dapagliflozin
+dapsone
+daptomycin
+daratumumab
+debridement
+decision making
+decolonisation
+decompensated cirrhosis
+decompression illness
+deep vein thrombosis
+deferasirox
+deferiprone
+deferoxamine
+defibrillation
+delirium
+delirium prevention
+delirium screening
+dementia
+dengue
+denosumab
+deprescribing
+depression
+dermatitis herpetiformis
+desmopressin
+detention under mental health law
+device
+device-related infection
+dexamethasone
+dexamethasone suppression test
+dexmedetomidine
+dexrazoxane
+diabetes complication
+diabetes mellitus
+diabetic foot infection
+diabetic ketoacidosis
+diabetic kidney disease
+diabetic neuropathy
+diabetic retinopathy
+diagnostic reasoning
+diagnostic test accuracy
+diarrhoea
+diazepam
+diclofenac
+diet
+differentiation syndrome
+diffuse alveolar haemorrhage
+diffuse large b-cell lymphoma
+digoxin
+digoxin toxicity
+digoxin-specific antibody
+dilated cardiomyopathy
+diltiazem
+diphtheria
+dipyridamole
+direct antiglobulin test
+direct oral anticoagulant
+direct-acting antiviral
+discharge planning
+disopyramide
+disseminated intravascular coagulation
+distributive shock
+diuretic
+diuretic resistance
+diuretic-induced hyponatraemia
+diverticular disease
+dizziness
+dmard
+dobutamine
+dolutegravir
+domestic violence
+donepezil
+dopamine
+dopamine agonist
+doxazosin
+doxorubicin
+doxycycline
+dpp-4 inhibitor
+dress syndrome
+dressler syndrome
+driving
+dronedarone
+droperidol
+drowning
+drug
+drug allergy
+drug eruption
+drug interaction
+drug pharmacokinetics
+drug safety
+drug-induced hyperthermia
+drug-induced liver injury
+drug-induced lupus
+drug-induced parkinsonism
+drug-resistant tuberculosis
+dual antiplatelet therapy
+duke criteria
+dulaglutide
+duloxetine
+dupilumab
+dyslipidaemia
+dyspepsia
+dysphagia
+dyspnoea
+dystonia
+ear nose and throat disease
+early warning score
+eating disorder
+ebola virus disease
+echinocandin
+echinococcosis
+echocardiography
+ectopic acth syndrome
+ectopic pregnancy
+eczema
+edoxaban
+efgartigimod
+egfr inhibitor
+ehlers-danlos syndrome
+eisenmenger syndrome
+elder abuse
+electrical storm
+electrocardiogram
+electroconvulsive therapy
+electroencephalography
+electrolyte
+electrophysiological study
+emergency
+emergency contraception
+empagliflozin
+emphysema
+empirical antibiotic therapy
+enalapril
+encephalitis
+encephalopathy
+end-of-life care
+endemic mycosis
+endocarditis prophylaxis
+endocrine disease
+endometrial cancer
+endometriosis
+endomyocardial biopsy
+endophthalmitis
+endoscopic ultrasound
+endoscopy
+endothelin receptor antagonist
+endovascular aortic repair
+enhanced elimination
+enoxaparin
+entecavir
+enteral nutrition
+enteric fever
+enterococcus
+environmental emergency
+eosinophil count
+eosinophilia
+eosinophilic granulomatosis with polyangiitis
+eosinophilic oesophagitis
+ephedrine
+epididymitis
+epistaxis
+eplerenone
+epoprostenol
+epstein-barr virus
+eptifibatide
+ercp
+erectile dysfunction
+ertapenem
+erythema multiforme
+erythema nodosum
+erythrocyte sedimentation rate
+erythroderma
+erythromycin
+erythropoiesis-stimulating agent
+escherichia coli
+escitalopram
+esmolol
+esomeprazole
+essential thrombocythaemia
+ethambutol
+ethics
+ethylene glycol poisoning
+euglycaemic ketoacidosis
+evidence appraisal
+exacerbation of lung disease
+excessive sweating
+exchange transfusion
+excision biopsy
+exercise
+exhaled nitric oxide
+extended anticoagulation
+extended infusion of beta-lactam
+extended-spectrum beta-lactamase
+extracorporeal membrane oxygenation
+extracorporeal treatment
+extrapulmonary tuberculosis
+extravasation
+eye disease
+ezetimibe
+fabry disease
+faecal calprotectin
+faecal incontinence
+faecal microbiota transplantation
+familial hypercholesterolaemia
+familial hypocalciuric hypercalcaemia
+fatigue
+febrile neutropenia
+febuxostat
+felty syndrome
+fenofibrate
+fentanyl
+ferritin
+fetus
+fever
+fever in the returning traveller
+fever of unknown origin
+fibrate
+fibrinogen
+fibrinolysis
+fibromuscular dysplasia
+fibromyalgia
+fidaxomicin
+finerenone
+first seizure
+fistula
+flecainide
+flucloxacillin
+fluconazole
+flucytosine
+fludrocortisone
+fluid responsiveness
+fluid restriction
+fluid resuscitation
+flumazenil
+fluoropyrimidine
+fluoroquinolone
+fluoxetine
+flushing
+fluticasone
+focal neurological deficit
+focal segmental glomerulosclerosis
+folate deficiency
+follicular lymphoma
+follow-up
+fomepizole
+fondaparinux
+food allergy
+formoterol
+fosfomycin
+fournier gangrene
+fractional excretion of sodium
+fractional flow reserve
+fracture
+fragility fracture
+frailty
+frax
+fresh frozen plasma
+frontotemporal dementia
+frostbite
+full blood count
+functional decline
+functional gastrointestinal disorder
+functional neurological disorder
+functional seizure
+fungal infection
+furosemide
+fusidic acid
+g6pd deficiency
+gabapentin
+gabapentinoid
+gadolinium contrast
+gait disorder
+galactomannan
+gallstone disease
+ganciclovir
+gas gangrene
+gastric cancer
+gastric varices
+gastritis
+gastro-oesophageal reflux disease
+gastrointestinal bleeding
+gastrointestinal decontamination
+gastrointestinal disease
+gastroparesis
+gastrostomy
+gemcitabine
+genetic disease
+genetic testing
+genital herpes
+genital ulcer
+genitourinary syndrome of menopause
+gentamicin
+geriatric medicine
+gestational diabetes
+ghb
+giant cell arteritis
+giardiasis
+gitelman syndrome
+glasgow coma scale
+glasgow-blatchford score
+glaucoma
+glecaprevir/pibrentasvir
+glomerular disease
+glomerulonephritis
+glp-1 receptor agonist
+glucagon
+glucocorticoid-induced adrenal insufficiency
+glucocorticoid-induced osteoporosis
+glucose-lowering drug
+glycopeptide
+glycoprotein iib/iiia inhibitor
+glycopyrronium
+goals of care
+goitre
+gonorrhoea
+gout
+gout flare
+graft-versus-host disease
+gram-negative bacteraemia
+gram-negative bacteria
+gram-positive bacteria
+granulocyte colony-stimulating factor
+granulomatosis with polyangiitis
+graves disease
+growth hormone deficiency
+guideline-directed medical therapy
+guillain-barré syndrome
+gynaecological disease
+gynaecomastia
+h2 receptor antagonist
+haemarthrosis
+haematological disease
+haematological malignancy
+haematoma
+haematopoietic stem cell transplantation
+haematuria
+haemochromatosis
+haemodialysis
+haemoglobin
+haemoglobinopathy
+haemolytic anaemia
+haemolytic uraemic syndrome
+haemophagocytic lymphohistiocytosis
+haemophilia
+haemophilus influenzae
+haemoptysis
+haemorrhage
+haemorrhagic shock
+haemorrhagic transformation
+haemorrhoid
+haemostatic therapy
+haemothorax
+hallucinogen
+haloperidol
+has-bled score
+hashimoto thyroiditis
+hba1c
+hdl cholesterol
+head and neck cancer
+head injury
+headache
+healthcare-associated infection
+hearing loss
+heart disease in pregnancy
+heart failure
+heart failure with mildly reduced ejection fraction
+heart failure with preserved ejection fraction
+heart failure with reduced ejection fraction
+heart murmur
+heart score
+heart transplantation
+heat stroke
+helicobacter pylori
+hellp syndrome
+helminth infection
+heparin
+heparin-induced thrombocytopenia
+hepatic encephalopathy
+hepatic sinusoidal obstruction syndrome
+hepatitis
+hepatitis a
+hepatitis b
+hepatitis b reactivation
+hepatitis b vaccine
+hepatitis c
+hepatitis d
+hepatitis e
+hepatocellular carcinoma
+hepatopulmonary syndrome
+hepatorenal syndrome
+herbal medicine
+hereditary angioedema
+hereditary cancer syndrome
+hereditary spherocytosis
+hernia
+herpes simplex virus
+herpes zoster ophthalmicus
+hidradenitis suppurativa
+hif prolyl hydroxylase inhibitor
+high-altitude cerebral oedema
+high-altitude pulmonary oedema
+high-consequence infectious disease
+high-flow nasal oxygen
+high-value care
+hints examination
+hip fracture
+histoplasmosis
+hiv infection
+hiv protease inhibitor
+hiv testing
+hodgkin lymphoma
+home blood pressure monitoring
+homelessness
+hormone therapy
+hospital-acquired pneumonia
+human papillomavirus
+huntington disease
+hydralazine
+hydrocephalus
+hydrochlorothiazide
+hydrocortisone
+hydromorphone
+hydroxocobalamin
+hydroxycarbamide
+hydroxychloroquine
+hydroxychloroquine poisoning
+hyoscine
+hyperammonaemia
+hyperbaric oxygen therapy
+hypercalcaemia
+hypercalcaemia of malignancy
+hypercalciuria
+hypercapnia
+hyperemesis gravidarum
+hyperglycaemia
+hyperkalaemia
+hyperleucocytosis
+hypermagnesaemia
+hypernatraemia
+hyperosmolar hyperglycaemic state
+hyperoxaluria
+hyperphosphataemia
+hyperprolactinaemia
+hypersensitivity pneumonitis
+hypertension
+hypertension in pregnancy
+hypertensive emergency
+hyperthyroidism
+hypertonic saline
+hypertriglyceridaemia
+hypertrophic cardiomyopathy
+hyperuricaemia
+hypnotic
+hypocalcaemia
+hypoglycaemia
+hypoglycaemia without diabetes
+hypokalaemia
+hypomagnesaemia
+hypomethylating agent
+hyponatraemia
+hyponatraemia in cirrhosis
+hypoparathyroidism
+hypophosphataemia
+hypophysitis
+hypopituitarism
+hypotension
+hypothermia
+hypothyroidism
+hypovolaemic shock
+hypoxaemia
+hypoxic brain injury
+hysterectomy
+ibandronate
+ibuprofen
+icosapent ethyl
+idarucizumab
+idiopathic intracranial hypertension
+idiopathic pulmonary fibrosis
+ifosfamide
+iga deficiency
+iga nephropathy
+iga vasculitis
+igg4-related disease
+il-17 inhibitor
+il-23 inhibitor
+il-6 inhibitor
+ileus
+iloprost
+imaging
+imipenem
+imipramine
+immune checkpoint inhibitor colitis
+immune checkpoint inhibitor endocrinopathy
+immune checkpoint inhibitor hepatitis
+immune checkpoint inhibitor myocarditis
+immune checkpoint inhibitor pneumonitis
+immune disorder
+immune effector cell-associated neurotoxicity syndrome
+immune reconstitution inflammatory syndrome
+immune thrombocytopenia
+immune-mediated necrotising myopathy
+immune-related adverse event
+immunocompromised host
+immunomodulatory imide drug
+immunosuppressant
+immunotherapy
+impetigo
+implantable cardioverter-defibrillator
+implantable loop recorder
+incidental finding
+inclisiran
+indapamide
+indometacin
+inducible laryngeal obstruction
+infection
+infection control
+infection in pregnancy
+infection risk with biologic therapy
+infectious diarrhoea
+infective endocarditis
+inferior vena cava filter
+infertility
+inflammation
+inflammatory bowel disease
+inflammatory myopathy
+infliximab
+influenza
+influenza vaccine
+inhaled corticosteroid
+inhaled nitric oxide
+inhaled therapy
+inherited arrhythmia syndrome
+injury prevention
+inoca
+inotrope
+inpatient care
+inpatient glycaemic management
+insomnia
+insulin
+insulin pump
+insulin-dextrose
+insulinoma
+integrase inhibitor
+interferon alfa
+interferon-gamma release assay
+intermittent pneumatic compression
+international normalised ratio
+interstitial lung disease
+intestinal stricture
+intoxication with alcohol
+intra-abdominal infection
+intra-articular injection
+intracerebral haemorrhage
+intracranial haemorrhage
+intracranial stenosis
+intrahepatic cholestasis of pregnancy
+intramural haematoma
+intrauterine device
+intravascular imaging
+intravenous fluid
+intravenous glucose
+intravenous immunoglobulin
+intravenous insulin infusion
+intravenous therapy
+intravitreal injection
+invasive coronary angiography
+invasive fungal infection
+ipilimumab
+ipratropium
+irinotecan
+iron
+iron chelation
+iron deficiency
+iron overload
+iron poisoning
+iron replacement
+irritable bowel syndrome
+isavuconazole
+ischaemic colitis
+ischaemic optic neuropathy
+ischaemic stroke
+isoniazid
+isoprenaline
+itraconazole
+ivabradine
+ivermectin
+jak inhibitor
+jaundice
+joint aspiration
+joint pain
+joint replacement
+jugular venous pressure
+kaposi sarcoma
+kawasaki disease
+keratitis
+ketamine
+ketoconazole
+ketone testing
+kidney biopsy
+kidney disease
+kidney failure
+kidney function
+kidney replacement therapy
+kidney stone
+kidney transplant recipient
+kidney transplantation
+klebsiella
+labetalol
+labour and delivery
+lacosamide
+lactate
+lactic acidosis
+lactulose
+lambert-eaton myasthenic syndrome
+lamivudine
+lamotrigine
+landiolol
+latent autoimmune diabetes
+latent tuberculosis
+laxative
+ldl cholesterol
+lead poisoning
+leflunomide
+left atrial appendage occlusion
+left atrial thrombus
+left bundle branch block
+left ventricular assist device
+left ventricular dysfunction
+left ventricular ejection fraction
+left ventricular hypertrophy
+left ventricular outflow tract obstruction
+left ventricular thrombus
+leg ulcer
+legionella
+leishmaniasis
+leptomeningeal disease
+leptospirosis
+leucocytosis
+leukaemia
+levetiracetam
+levodopa
+levofloxacin
+levosimendan
+levothyroxine
+lewy body dementia
+lidocaine
+lifestyle modification
+light's criteria
+linezolid
+liothyronine
+lipid-lowering drug
+lipoprotein(a)
+liraglutide
+lisinopril
+listeria monocytogenes
+lithium
+lithium toxicity
+live vaccine
+livedo reticularis
+liver abscess
+liver biopsy
+liver disease
+liver fibrosis assessment
+liver lesion
+liver transplantation
+loading dose
+local anaesthetic
+long-acting beta agonist
+long-acting muscarinic antagonist
+long-term oxygen therapy
+loop diuretic
+loperamide
+lorazepam
+losartan
+low-molecular-weight heparin
+low-pressure headache
+lower gastrointestinal bleeding
+lumbar puncture
+lung abscess
+lung biopsy
+lung cancer
+lung cancer screening
+lung disease
+lung transplantation
+lung ultrasound
+lung volume reduction
+lupus nephritis
+lyme disease
+lymphadenopathy
+lymphoedema
+lymphoma
+lymphopenia
+lynch syndrome
+macitentan
+macrocytic anaemia
+macrogol
+macrolide
+macular degeneration
+magnesium
+magnesium replacement
+magnetic resonance imaging
+maintenance fluid
+major bleeding
+malabsorption
+malaria
+male hypogonadism
+malignant effusion
+malignant hyperthermia
+malignant middle cerebral artery infarction
+malignant spinal cord compression
+mallory-weiss tear
+malnutrition
+mammography
+marfan syndrome
+mascc score
+massive pulmonary embolism
+massive transfusion
+mastitis
+mavacamten
+mean arterial pressure
+measles
+mechanical circulatory support
+mechanical complication of infarction
+mechanical thrombectomy
+mechanical ventilation
+medication overuse headache
+medicines reconciliation
+mefloquine
+melanoma
+melatonin
+memantine
+membranoproliferative glomerulonephritis
+membranous nephropathy
+meningitis
+meningococcal vaccine
+menopausal hormone therapy
+menopause
+mental capacity
+mepolizumab
+mercaptopurine
+meropenem
+mesalazine
+mesenteric ischaemia
+mesothelioma
+meta-analysis
+metabolic acidosis
+metabolic alkalosis
+metabolic bone disease
+metabolic dysfunction-associated steatotic liver disease
+metabolic effect of antipsychotics
+metabolic syndrome
+metamizole
+metastatic cancer
+metformin
+metformin-associated lactic acidosis
+methadone
+methaemoglobinaemia
+methanol poisoning
+methenamine
+methimazole
+methotrexate
+methyldopa
+methylphenidate
+methylprednisolone
+metoclopramide
+metoprolol
+metronidazole
+micafungin
+microbial isolate
+microbiological test
+microcytic anaemia
+microscopic colitis
+microscopic polyangiitis
+midazolam
+midodrine
+migraine
+mild autonomous cortisol secretion
+mild cognitive impairment
+milrinone
+mineralocorticoid receptor antagonist
+minimal change disease
+minimum inhibitory concentration
+minoca
+minocycline
+minor stroke
+mirabegron
+mirtazapine
+miscarriage
+mitochondrial disease
+mitral regurgitation
+mitral stenosis
+mitral valve prolapse
+mixed connective tissue disease
+molecular tumour testing
+monoamine oxidase inhibitor
+monoclonal gammopathy
+monogenic diabetes
+mononeuropathy
+montelukast
+mood stabiliser
+morphine
+motor neurone disease
+movement disorder
+moxifloxacin
+mpox
+mrcp
+mrsa
+mtor inhibitor
+mucolytic
+mucormycosis
+multidisciplinary team
+multimorbidity
+multiple endocrine neoplasia
+multiple myeloma
+multiple sclerosis
+multiple system atrophy
+multivessel disease
+mumps
+mupirocin
+musculoskeletal disease
+mushroom poisoning
+myasthenia gravis
+myasthenic crisis
+mycobacterial infection
+mycobacterium avium complex
+mycophenolate mofetil
+mycoplasma genitalium
+mycoplasma pneumoniae
+myelodysplastic syndrome
+myelofibrosis
+myeloproliferative neoplasm
+myocardial infarction
+myocardial injury
+myocarditis
+myoclonus
+myopathy
+myotonic dystrophy
+myxoedema coma
+ménière disease
+naloxone
+naltrexone
+naproxen
+narcolepsy
+nasogastric tube
+natalizumab
+natriuretic peptide
+nausea and vomiting
+neck pain
+necrotising fasciitis
+necrotising pancreatitis
+neisseria meningitidis
+neostigmine
+nephritic syndrome
+nephrology referral
+nephrotic syndrome
+nephrotoxic drug
+nerve conduction study
+neuraminidase inhibitor
+neurocysticercosis
+neuroendocrine tumour
+neurogenic shock
+neuroleptic malignant syndrome
+neurological disease
+neuromuscular disease
+neuromuscular respiratory failure
+neuromyelitis optica spectrum disorder
+neuropathic pain
+neuroprognostication
+neuropsychiatric lupus
+neurosyphilis
+neutropenia
+neutropenic enterocolitis
+new-onset atrial fibrillation in acute illness
+nicardipine
+nifedipine
+nihss
+nimodipine
+nintedanib
+nirmatrelvir-ritonavir
+nitrate
+nitrofurantoin
+nitroglycerin
+nitroprusside
+nivolumab
+nk1 receptor antagonist
+nocardia
+nocturia
+non-bacterial thrombotic endocarditis
+non-cardiac surgery
+non-convulsive status epilepticus
+non-inferiority
+non-invasive ventilation
+non-nucleoside reverse transcriptase inhibitor
+non-resolving pneumonia
+non-st-elevation acute coronary syndrome
+non-thyroidal illness
+noradrenaline
+norfloxacin
+normal saline
+norovirus
+nsaid
+nsaid hypersensitivity
+nuclear imaging
+nucleoside reverse transcriptase inhibitor
+number needed to treat
+nursing care
+nutrition
+nyha class
+nystatin
+obesity
+obesity hypoventilation syndrome
+obscure gastrointestinal bleeding
+obsessive-compulsive disorder
+obstructive shock
+obstructive sleep apnoea
+occlusion myocardial infarction
+occupational health
+occupational lung disease
+ocrelizumab
+octreotide
+oedema
+oesophageal cancer
+oesophageal disease
+oesophageal perforation
+oestrogen
+ofloxacin
+olanzapine
+older adult
+oliguria
+omalizumab
+omeprazole
+oncological emergency
+ondansetron
+opioid
+opioid agonist therapy
+opioid antagonist
+opioid conversion
+opioid overdose
+opioid stewardship
+opioid use disorder
+opioid withdrawal
+opioid-induced respiratory depression
+opportunistic infection
+optic neuritis
+oral health
+oral mucositis
+oral nutritional supplement
+oral rehydration solution
+oral step-down therapy
+orbital cellulitis
+organ dysfunction
+organ transplantation
+organising pneumonia
+organophosphate poisoning
+orthostatic hypotension
+oseltamivir
+osmotic demyelination syndrome
+osteoarthritis
+osteomalacia
+osteomyelitis
+osteonecrosis of the jaw
+osteoporosis
+otitis
+ovarian cancer
+ovarian torsion
+overactive bladder
+oxaliplatin
+oxcarbazepine
+oxycodone
+oxygen therapy
+oxytocin
+p2y12 inhibitor
+paget disease of bone
+pain
+pain assessment
+palliative care
+palliative sedation
+palpitation
+pamidronate
+pancreatic cancer
+pancreatic cyst
+pancreatic disease
+pancreatic exocrine insufficiency
+pancreatogenic diabetes
+pancytopenia
+pandemic
+panic disorder
+pantoprazole
+papilloedema
+paracentesis
+paracetamol
+paracetamol overdose
+paraneoplastic syndrome
+parapneumonic effusion
+parasitic infection
+parathyroid hormone
+parenteral nutrition
+parkinson medication
+parkinson's disease
+parkinson's disease psychosis
+paroxetine
+paroxysmal nocturnal haemoglobinuria
+parp inhibitor
+patent foramen ovale
+patient education
+patient safety
+patient-controlled analgesia
+pcsk9 inhibitor
+pegloticase
+pelvic fracture
+pelvic inflammatory disease
+pelvic pain
+pemphigus vulgaris
+penicillin
+penicillin allergy
+pentamidine
+peptic ulcer
+peptic ulcer bleeding
+percutaneous coronary intervention
+percutaneous drainage
+performance status
+perianal fistula
+pericardial effusion
+pericardiocentesis
+pericarditis
+perioperative anticoagulation
+perioperative antiplatelet therapy
+perioperative cardiac risk
+perioperative care
+perioperative medication management
+perioperative pulmonary risk
+peripartum cardiomyopathy
+peripheral arterial disease
+peripheral neuropathy
+peripheral oedema
+peritoneal dialysis
+peritonitis
+pertussis
+pethidine
+phaeochromocytoma
+pharmacist
+pharyngitis
+phenobarbital
+phenylephrine
+phenytoin
+phosphate
+phosphate binder
+phosphate replacement
+phosphodiesterase 5 inhibitor
+photosensitivity
+physical restraint
+physiology
+pioglitazone
+piperacillin-tazobactam
+pirfenidone
+pituitary adenoma
+pituitary apoplexy
+pituitary disease
+placental abruption
+plasma exchange
+platelet function disorder
+platelet transfusion
+platinum chemotherapy
+plazomicin
+pleural disease
+pleural effusion
+pleuritic chest pain
+pleurodesis
+pneumococcal vaccine
+pneumocystis pneumonia
+pneumonia
+pneumonitis
+pneumothorax
+point-of-care ultrasound
+poison centre
+poisoning
+polyarteritis nodosa
+polycystic kidney disease
+polycystic ovary syndrome
+polycythaemia
+polycythaemia vera
+polymyalgia rheumatica
+polyneuropathy
+polypharmacy
+polyuria
+porphyria
+portal hypertension
+posaconazole
+positron emission tomography
+post-cardiac arrest care
+post-covid condition
+post-dural puncture headache
+post-exposure prophylaxis
+post-infectious glomerulonephritis
+post-intensive care syndrome
+post-thrombotic syndrome
+post-transplant lymphoproliferative disorder
+post-traumatic stress disorder
+posterior myocardial infarction
+posterior reversible encephalopathy syndrome
+postherpetic neuralgia
+postmenopausal bleeding
+postoperative atrial fibrillation
+postoperative care
+postoperative complication
+postoperative fever
+postoperative nausea and vomiting
+postoperative pain
+postpartum depression
+postpartum haemorrhage
+postpartum period
+postural orthostatic tachycardia syndrome
+potassium
+potassium binder
+potassium citrate
+potassium replacement
+potentially inappropriate medication
+pouchitis
+prasugrel
+pre-conception care
+pre-eclampsia
+pre-exposure prophylaxis
+prediabetes
+prednisolone
+prednisone
+pregabalin
+pregnancy
+pregnancy test
+premature ovarian insufficiency
+premature ventricular complex
+prescribing in pregnancy
+pressure injury
+prevention
+primary aldosteronism
+primary biliary cholangitis
+primary care
+primary ciliary dyskinesia
+primary hyperparathyroidism
+primary immunodeficiency
+primary prevention
+primary sclerosing cholangitis
+probenecid
+procainamide
+procalcitonin
+procedure
+progestogen
+progestogen-only contraception
+prognosis
+progressive multifocal leucoencephalopathy
+progressive supranuclear palsy
+prolactinoma
+promethazine
+prone positioning
+propafenone
+propofol
+propranolol
+prostacyclin analogue
+prostate cancer
+prostate disease
+prostate-specific antigen
+prostatitis
+prosthetic heart valve
+prosthetic joint infection
+prosthetic valve thrombosis
+protamine
+proteasome inhibitor
+protein c deficiency
+protein s deficiency
+proteinuria
+prothrombin complex concentrate
+proton pump inhibitor
+pruritus
+pseudohyperkalaemia
+pseudomonas aeruginosa
+psoriasis
+psoriatic arthritis
+psychiatric disorder
+psychiatric emergency
+psychological therapy
+psychosis
+psychotropic drug
+pulmonary arterial hypertension
+pulmonary embolism
+pulmonary embolism severity index
+pulmonary hypertension
+pulmonary hypertension due to left heart disease
+pulmonary nodule
+pulmonary oedema
+pulmonary rehabilitation
+pulmonary valve disease
+pulse
+pure red cell aplasia
+purpura
+pyelonephritis
+pyoderma gangrenosum
+pyrazinamide
+pyridostigmine
+q fever
+qt prolongation
+quality improvement
+quetiapine
+quinine
+rabies
+radiation exposure
+radiculopathy
+radioactive iodine
+radiotherapy
+raised intracranial pressure
+raloxifene
+ramipril
+randomised controlled trial
+ranolazine
+rapid response team
+rapid sequence induction drug
+rapid tranquillisation
+rapid-acting insulin
+rapidly progressive glomerulonephritis
+rasburicase
+rash
+rate control
+raynaud phenomenon
+reactive arthritis
+recurrent cellulitis
+recurrent infection
+recurrent pericarditis
+recurrent urinary tract infection
+red eye
+refeeding syndrome
+reflex syncope
+refusal of blood products
+regional anaesthesia
+rehabilitation
+relapsing polychondritis
+remdesivir
+renal artery stenosis
+renal cell carcinoma
+renal denervation
+renal dose adjustment
+renal tubular acidosis
+renal vein thrombosis
+renin-angiotensin system inhibitor
+renoprotection
+reperfusion therapy
+resistant hypertension
+resmetirom
+respiratory acidosis
+respiratory alkalosis
+respiratory failure
+respiratory rate
+respiratory syncytial virus
+respiratory tract infection
+restarting anticoagulation after bleeding
+restless legs syndrome
+restrictive cardiomyopathy
+reteplase
+reticulocyte count
+retinal artery occlusion
+retinal detachment
+retinal vein occlusion
+retroperitoneal fibrosis
+retroperitoneal haemorrhage
+reversible cerebral vasoconstriction syndrome
+rezafungin
+rhabdomyolysis
+rheumatic heart disease
+rheumatoid arthritis
+rheumatoid factor
+rhythm control
+rib fracture
+ribavirin
+rickettsial infection
+rifabutin
+rifampicin
+rifapentine
+rifaximin
+right heart catheterisation
+right heart failure
+right ventricular infarction
+rilonacept
+riociguat
+risedronate
+risperidone
+ritonavir
+rituximab
+rivaroxaban
+rivastigmine
+romosozumab
+rosuvastatin
+rsv vaccine
+rubella
+s1p receptor modulator
+sacituzumab govitecan
+sacubitril/valsartan
+salicylate poisoning
+salivary gland disease
+salmonella
+salt restriction
+sarcoidosis
+sarcoma
+sarcopenia
+scabies
+schistosomiasis
+schizophrenia
+scleritis
+scleroderma renal crisis
+screening
+scrub typhus
+scurvy
+secondary hypertension
+secondary immunodeficiency
+secondary prevention
+sedation
+seizure
+selexipag
+semaglutide
+senna
+sepsis
+septic arthritis
+septic shock
+serotonin syndrome
+sertraline
+serum creatinine
+serum protein electrophoresis
+severe asthma
+severe community-acquired pneumonia
+sex and gender difference
+sexual activity
+sexually transmitted infection
+sglt2 inhibitor
+shigella
+shock
+short bowel syndrome
+short-acting beta agonist
+shoulder pain
+siadh
+sick day rules
+sickle cell disease
+simvastatin
+sinus node dysfunction
+sinus tachycardia
+sinusitis
+sixth nerve palsy
+sjögren disease
+skin abscess
+skin and soft tissue infection
+skin biopsy
+skin cancer
+skin disease
+sleep disorder
+sleep study
+small intestinal bacterial overgrowth
+smoking cessation
+snakebite
+snri
+social care
+sodium
+sodium bicarbonate
+sodium zirconium cyclosilicate
+sofa score
+sofosbuvir
+soft tissue rheumatism
+solid tumour
+somatic symptom disorder
+sotalol
+sotatercept
+source control
+spasticity
+specialist referral
+spectinomycin
+speech disorder
+spinal cord compression
+spinal cord disease
+spinal cord injury
+spinal epidural abscess
+spinal stenosis
+spirometry
+spironolactone
+splanchnic vein thrombosis
+splenectomy
+splenomegaly
+spondyloarthritis
+spontaneous bacterial peritonitis
+spontaneous coronary artery dissection
+spontaneous intracranial hypotension
+sputum culture
+ssri
+st-elevation myocardial infarction
+staphylococcus aureus
+staphylococcus aureus bacteraemia
+stasis dermatitis
+statin
+statin intolerance
+status epilepticus
+stenotrophomonas maltophilia
+stent thrombosis
+steroid-induced hyperglycaemia
+stevens-johnson syndrome and toxic epidermal necrolysis
+stillbirth
+stimulant toxicity
+stoma
+stomach disease
+streptococcus
+streptococcus pneumoniae
+streptokinase
+stress testing
+stress-dose steroid
+stroke
+stroke prevention in atrial fibrillation
+stroke thrombolysis
+stroke unit care
+strongyloidiasis
+subacute combined degeneration
+subarachnoid haemorrhage
+subclinical atrial fibrillation
+subclinical hyperthyroidism
+subclinical hypothyroidism
+subdural haematoma
+submassive pulmonary embolism
+subsegmental pulmonary embolism
+substance use disorder
+sudden cardiac death
+sudden sensorineural hearing loss
+suicide risk
+sulfadiazine
+sulfasalazine
+sulfonamide
+sulfonylurea
+superficial fungal infection
+superficial vein thrombosis
+superior vena cava obstruction
+supraventricular tachycardia
+surgery
+surgical site infection
+suspected cancer
+sweet syndrome
+symptom
+symptom control at end of life
+syncope
+syphilis
+systemic lupus erythematosus
+systemic mastocytosis
+systemic sclerosis
+tachycardia
+tachycardia-induced cardiomyopathy
+tacrolimus
+tafamidis
+takayasu arteritis
+takotsubo syndrome
+tamoxifen
+tamsulosin
+tardive dyskinesia
+targeted cancer therapy
+targeted temperature management
+taxane
+teicoplanin
+telemedicine
+telemetry
+tenecteplase
+tenofovir
+tension pneumothorax
+tension-type headache
+terbinafine
+teriparatide
+terlipressin
+test
+testicular cancer
+testicular torsion
+testosterone level
+testosterone therapy
+tetanus
+tetanus vaccine
+tetracycline
+tetralogy of fallot
+thalassaemia
+theophylline
+therapeutic drug monitoring
+thiamine
+thiamine deficiency
+thiazide
+third nerve palsy
+thoracentesis
+thoracic aortic aneurysm
+thrombocytopenia
+thrombocytosis
+thrombophilia
+thrombopoietin receptor agonist
+thromboprophylaxis
+thrombotic microangiopathy
+thrombotic thrombocytopenic purpura
+thunderclap headache
+thymoma
+thyroid cancer
+thyroid disease
+thyroid eye disease
+thyroid function test
+thyroid nodule
+thyroid storm
+thyroidectomy
+thyroiditis
+ticagrelor
+tick-borne encephalitis
+tick-borne infection
+tigecycline
+tilt testing
+timing of anticoagulation after stroke
+tinnitus
+tiotropium
+tirofiban
+tirzepatide
+tnf inhibitor
+tocilizumab
+tofacitinib
+tophus
+topical calcineurin inhibitor
+topical corticosteroid
+topical nsaid
+topical treatment
+topiramate
+torasemide
+torsades de pointes
+toxic alcohol poisoning
+toxic megacolon
+toxic nodular goitre
+toxic shock syndrome
+toxoplasmosis
+trace mineral
+tracheostomy
+tramadol
+tranexamic acid
+transcatheter aortic valve implantation
+transcatheter edge-to-edge repair
+transcatheter embolisation
+transcutaneous electrical nerve stimulation
+transfusion
+transfusion reaction
+transfusion-associated circulatory overload
+transfusion-related acute lung injury
+transgender care
+transient ischaemic attack
+transition of care
+transjugular intrahepatic portosystemic shunt
+transoesophageal echocardiography
+transplant recipient
+transplant rejection
+transvaginal ultrasound
+transverse myelitis
+trastuzumab
+trastuzumab deruxtecan
+trauma
+travel medicine
+travellers' diarrhoea
+treatment
+tremor
+triamcinolone
+triamterene
+trichomoniasis
+tricuspid regurgitation
+tricyclic antidepressant
+tricyclic antidepressant overdose
+trigeminal neuralgia
+trimethoprim
+trimethoprim-sulfamethoxazole
+triple antithrombotic therapy
+triptan
+tropical infection
+troponin
+tryptase
+tuberculosis
+tumour lysis syndrome
+tumour marker
+turner syndrome
+type 1 diabetes
+type 2 diabetes
+type 2 myocardial infarction
+tyrosine kinase inhibitor
+ulcerative colitis
+ultrasound
+unstable angina
+upadacitinib
+upper airway obstruction
+upper gastrointestinal bleeding
+urapidil
+urate-lowering therapy
+urethritis
+urinary antimuscarinic
+urinary catheter
+urinary incontinence
+urinary retention
+urinary tract infection
+urinary tract obstruction
+urine culture
+urine osmolality
+urological disease
+ursodeoxycholic acid
+urticaria
+ustekinumab
+uterine fibroid
+uveitis
+vaccination
+vaccine-induced immune thrombotic thrombocytopenia
+vagal manoeuvre
+vaginitis
+valaciclovir
+valganciclovir
+valproate
+valproate toxicity
+valsartan
+valvular heart disease
+vancomycin
+vancomycin-resistant enterococcus
+vaptan
+variceal bleeding
+varicella zoster virus
+varicose vein
+vascular dementia
+vasculitis
+vaso-occlusive crisis
+vasodilator
+vasomotor symptom
+vasopressin
+vasopressor
+vasospastic angina
+vedolizumab
+vegf inhibitor
+venesection
+venetoclax
+venlafaxine
+venous thromboembolism
+venous thromboembolism in pregnancy
+ventilation-perfusion scan
+ventilator-associated pneumonia
+ventricular fibrillation
+ventricular septal defect
+ventricular tachycardia
+verapamil
+vericiguat
+vertebral osteomyelitis
+vertigo
+vestibular migraine
+vestibular neuritis
+vexas syndrome
+vinca alkaloid
+viral haemorrhagic fever
+viral infection
+viral meningitis
+vitamin
+vitamin a
+vitamin b12 deficiency
+vitamin d
+vitamin deficiency
+vitamin e
+vitamin k
+vitiligo
+volvulus
+von willebrand disease
+voriconazole
+voxilaprevir
+vulvovaginal candidiasis
+waldenstrom macroglobulinaemia
+warfarin
+weakness
+weaning from ventilation
+weight loss
+weight management
+wells score
+wernicke encephalopathy
+whipple disease
+white-coat hypertension
+wilson disease
+withdrawal syndrome
+wolff-parkinson-white syndrome
+women's health
+wound
+x-ray
+xanthochromia
+xpert mtb/rif
+yellow fever
+yersinia
+zika virus infection
+zoledronate
+zoster vaccine
