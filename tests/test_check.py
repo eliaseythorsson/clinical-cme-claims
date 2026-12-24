@@ -14,7 +14,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+
+import whole_bank  # noqa: E402 -- beside this file
 
 import check  # noqa: E402 -- check.py sits at the repository's root, above tests/
 
@@ -235,7 +237,8 @@ class TheBank(unittest.TestCase):
         with patched, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(check.main([one]), 0)  # one file is not the whole bank
             self.assertNotIn(said[0], out.getvalue())
-            self.assertEqual(check.main([]), 1)
+            with mock.patch.object(check, "check", return_value=([], 0)):
+                self.assertEqual(check.main([]), 1)
         self.assertIn(said[0] + "\n", out.getvalue())
 
     def test_a_submission_may_hold_any_points_but_enters_as_checked(self):
@@ -254,8 +257,7 @@ class TheBank(unittest.TestCase):
         self.assertIn("600 characters", out.getvalue())
 
     def test_the_bank_as_committed_passes(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(check.main([]), 0)
+        self.assertEqual(whole_bank.checked()[0], 0)
 
 
 # The prototype's claims (branch prototype/claims-pipeline of clinical-cme), each given its
@@ -329,6 +331,15 @@ class TheStandings(unittest.TestCase):
         self.assertIn("make it corroborated", found[0])
         self.bank([claim(standing="corroborated"), claim(id="c2")], [reading()])
         self.assertEqual(self.found(paths), [])
+
+    def test_every_reading_of_a_claim_counts_not_its_last_alone(self):
+        rows = [reading(verdict="disagree"), reading(rnd=R2)]
+        for order in (rows, rows[::-1]):
+            paths = self.bank([claim(), claim(id="c2")], order + [reading(claim="c2")])
+            found = self.found(paths)
+            self.assertEqual(len(found), 2, found)
+            self.assertIn("claim c1 is checked and its readings make it contested", found[0])
+            self.assertIn("claim c2 is checked and its readings make it corroborated", found[1])
 
     def test_a_reading_that_disagrees_contests_a_checked_or_corroborated_claim(self):
         for standing in ("checked", "corroborated"):

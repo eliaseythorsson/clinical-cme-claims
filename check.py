@@ -2419,9 +2419,10 @@ def claim_counted_readings(claim, readings):
     edits = [str(h.get("at"))[:10] for h in claim.get("history") or [] if isinstance(h, dict)]
     since = max(edits) if edits else ""
     out, seen = [], set()
-    for r in sorted(readings, key=lambda x: str(x.get("date"))):
+    mine = [r for r in readings if r.get("claim") == claim.get("id")]
+    for r in sorted(mine, key=lambda x: str(x.get("date"))):
         who = r.get("round")
-        if r.get("claim") != claim.get("id") or who in seen:
+        if who in seen:
             continue
         if claim.get("round") is not None and who == claim.get("round"):
             continue
@@ -2445,12 +2446,21 @@ def claim_standing_due(claim, readings):
     return None
 
 
+def readings_by_claim(readings):
+    """{claim id: its readings, in their order}: a sub-topic may hold thousands of claims, and
+    a claim's standing is judged by its own readings alone."""
+    out = {}
+    for r in readings:
+        out.setdefault(r.get("claim"), []).append(r)
+    return out
+
+
 def standing_problems(claims, readings):
     """One line a claim of `claims` (a sub-topic's, in file order) whose standing does not agree
     with its readings: ids and standings only."""
-    out = []
+    out, by_claim = [], readings_by_claim(readings)
     for c in claims:
-        due = claim_standing_due(c, readings)
+        due = claim_standing_due(c, by_claim.get(c.get("id"), ()))
         if due:
             out.append(
                 "claim %s is %s and its readings make it %s (apply them: tools/audit.py file)"
@@ -2708,7 +2718,12 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             found_items, found = read_bank_file(
                 text, points=points, point=point, subjects=load_subjects()
             )
-            mine, theirs = found_items, bank_readings(root, point, points)
+            mine = found_items
+            if os.path.realpath(path) == os.path.realpath(
+                os.path.join(root, *bank_path(point).split("/"))
+            ):
+                cache[point] = {c["id"]: c for c in found_items}  # its readings file asks for them
+            theirs = bank_readings(root, point, points) if standings and point not in judged else ()
             # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
             # patch a claim by its id alone (clinical-cme#689); a file is the file it is, not its
             # path's spelling, so one folder given twice holds no id twice

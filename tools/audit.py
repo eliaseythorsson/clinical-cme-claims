@@ -385,6 +385,7 @@ def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None
     }
 
 
+LAPSED_SHOWN = 100  # ids `lapse` prints; `lapsed_count` and `by_tag` count them all
 SUCCESSORS_FILE = check.SUCCESSORS_FILE  # at the bank's root: the editions the owner confirmed
 
 
@@ -506,16 +507,21 @@ def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
     folders = [os.path.join(root, f) for f in (check.BANK_FOLDER, check.BANK_READINGS_FOLDER)]
     folders = [f for f in folders if os.path.isdir(f)]
     bank, order, _ = B.read_bank(root, points, partial=dry_run)
-    by_tag, hit = {}, set()
+    by_tag, hit, titled = {}, set(), {}
+    for n, c in enumerate(bank["claims"]):  # each title worked out once, not once a tag
+        titled.setdefault(check._claim_title(c), []).append(n)
     for _, (tag, new) in sorted(successors.items()):
+        if _key(tag) == _key(new):
+            continue  # a claim from the successor stays
+        claims = bank["claims"]
+        places = titled.get(_key(tag), ())
         # only the kinds that lapse with a new edition go to the format's own transition, which
         # finds them by id: an id is one claim's in the whole bank (check.py, clinical-cme#689)
         eligible = [
             c
-            for c in bank["claims"]
+            for c in (claims[n] for n in places)
             if check.CLAIM_LAPSES.get(c.get("kind")) == "edition"
             and c["standing"] not in ("withdrawn", "lapsed")
-            and check._claim_title(c) != check._claim_title({"source": new})
         ]
         done = check.claims_reduce(
             {**bank, "claims": eligible}, {"type": "new_edition", "source": tag}, points=points
@@ -525,7 +531,10 @@ def lapse(root=B.ROOT, successors=None, date=None, dry_run=False, points=None):
             by_tag[tag] = len(found)
             hit |= set(found)
             # the claims as the transition left them: a signed one loses its signature's date
-            bank = {**bank, "claims": [found.get(c["id"], c) for c in bank["claims"]]}
+            claims = list(claims)
+            for n in places:
+                claims[n] = found.get(claims[n]["id"], claims[n])
+            bank = {**bank, "claims": claims}
     written = []
     problems = []
     if hit and not dry_run:
@@ -549,19 +558,11 @@ def _subtopic(c):
     return check.claim_subtopic(str(c.get("point")))
 
 
-def _read_one(bank, sub, cid, reading, points):
-    """(`bank` after `claims_reduce` "read" of `reading` run on the claims of sub-topic `sub`
-    alone, the one the reading names (an id is one claim's in the whole bank, clinical-cme#689,
-    which the shared read holds: bank.read_bank); whether it counted; the reducer's line)."""
-    mine = [c for c in bank["claims"] if _subtopic(c) == sub]
-    done = check.claims_reduce(
-        {**bank, "claims": mine}, {"type": "read", "reading": reading}, points=points
-    )
-    if cid not in done["changed"]:
-        return bank, False, done["log"][0]["text"]
-    after = {c["id"]: c for c in done["claims"]}
-    claims = [after[c["id"]] if _subtopic(c) == sub else c for c in bank["claims"]]
-    return {**bank, "claims": claims}, True, done["log"][0]["text"]
+def _read_one(bank, cid, reading, points):
+    """(`bank` after the reducer's "read" of `reading`; whether it counted; the reducer's line)."""
+    done = B.reduce(bank, {"type": "read", "reading": reading}, points=points)
+    counted = cid in done["changed"]
+    return (done if counted else bank), counted, done["log"][0]["text"]
 
 
 def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
@@ -577,16 +578,18 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
     bank, order, held = B.read_bank(root, points)
     start = {(_subtopic(c), c["id"]): c["standing"] for c in bank["claims"]}
     touched, applied = set(), []
+    held = {sub: check.readings_by_claim(rs) for sub, rs in held.items()}
     # 1. the readings in readings/ that a standing does not show: the claim as its file holds
     # it, read again through the reducer by the readings that bind it, oldest first
     for c in list(bank["claims"]):
         sub = _subtopic(c)
         claim = B.bank_claim(c)
-        due = check.claim_standing_due(claim, held.get(sub, ()))
+        mine = held.get(sub, {}).get(c["id"], ())
+        due = check.claim_standing_due(claim, mine) if mine else None
         if not due:
             continue
         alone = check.new_bank([check.claim_record(claim)])
-        for r in check.claim_counted_readings(claim, held[sub]):
+        for r in check.claim_counted_readings(claim, mine):
             alone = check.claims_reduce(alone, {"type": "read", "reading": r}, points=points)
         standing = alone["claims"][0]["standing"]
         if standing != due:  # the check and the reducer must name one standing
@@ -630,7 +633,7 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
         if any(x["who"] == reading["round"] for x in record["readings"]):
             dropped += 1  # a round's second reading of a claim
             continue
-        bank, counted, text = _read_one(bank, sub, cid, reading, points)
+        bank, counted, text = _read_one(bank, cid, reading, points)
         if not counted:
             refused.append({"line": n, "claim": cid, "point": reading["point"], "why": [text]})
             continue
@@ -720,6 +723,8 @@ def main(argv=None):
     except ValueError as e:
         print("audit: %s" % e, file=sys.stderr)
         return 2
+    out["lapsed_count"] = len(out["lapsed"])  # a guideline read whole gives hundreds of claims
+    out["lapsed"] = out["lapsed"][:LAPSED_SHOWN]
     out["successors"] = counts
     out["one_set_only"] = one_set_only
     out["dry_run"] = args.dry_run
