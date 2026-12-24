@@ -68,7 +68,9 @@ def read_bank(root=ROOT, points=None, partial=False):
                 claims.extend(found)
                 order[sub] = [c["id"] for c in found]
             else:
-                readings[sub], refused = check.read_readings_file(text, points=points, point=sub)
+                readings[sub], refused = check.read_readings_file(
+                    text, points=points, point=sub, own=True
+                )
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             problems.extend("%s:%s" % (rel, p[len("line ") :]) for p in refused)
             if folder == check.BANK_FOLDER:

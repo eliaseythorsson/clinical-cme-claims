@@ -38,7 +38,13 @@ def build(root=B.ROOT, commit=None, date=None, points=None):
     claims = [
         {k: v for k, v in B.bank_claim(c).items() if k not in LEFT_OUT} for c in bank["claims"]
     ]
-    read = [r for sub in sorted(readings) for r in readings[sub]]
+    # an edited claim's marks end with its edit; the bundle leaves its history out, so they go too
+    edited = {c["id"] for c in bank["claims"] if c.get("history")}
+    read = [
+        {k: v for k, v in r.items() if k != check.CLAIM_READING_MARK or r["claim"] not in edited}
+        for sub in sorted(readings)
+        for r in readings[sub]
+    ]
     lines = [check.claim_line(c) for c in claims] + [check.claim_reading_line(r) for r in read]
     body = "".join(line + "\n" for line in lines).encode("utf-8")
     header = {
