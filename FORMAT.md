@@ -111,6 +111,20 @@ line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
 
 A round reads a claim once, and the round that wrote a claim (its `round`) does not read it.
 
+## The bundle
+
+A search over the whole bank (clinical-cme#801) reads it in one file, `claims.jsonl.gz` on the
+branch `bundle`, which the workflow `bundle` replaces each time `main` changes:
+
+    python3 tools/build_bundle.py --out claims.jsonl.gz --commit <sha> --date YYYY-MM-DD
+
+Gzip, one JSON object a line: a header (`kind` `claims_bundle`, `v` 1, `commit`, `date`, how many
+`claims` and `readings`, and the `sha256` of every byte after the header's line), then every claim
+in the order of the files, without its `history` and `comments`, then every reading. The same bank
+gives the same bytes. A bank with a line the check refuses is not bundled, and the copy published
+before stays. Nothing under `candidates/`, `quarantine/` or `empty/` is in it. The same workflow
+runs clinical-cme's search benchmark on it.
+
 ## Submissions
 
 A submission is one submitter's claims (standing `checked`, no signature) and readings, sent

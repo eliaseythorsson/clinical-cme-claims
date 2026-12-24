@@ -1,0 +1,85 @@
+name: bundle
+# The whole bank in one file (clinical-cme#801, ADR 0045 there): every claim and reading, which a
+# round fetches once and searches by subject. Built each time main changes and published as the
+# only commit of the branch `bundle` (replaced each time), never on main. A bank that does not
+# check clean is not bundled: the copy published before stays. On a pull request that touches the
+# builder it is built and not published.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "claims/**"
+      - "readings/**"
+      - decision_points.txt
+      - check.py
+      - tools/bank.py
+      - tools/build_bundle.py
+      - .github/workflows/bundle.yml
+  pull_request:
+    paths:
+      - tools/bank.py
+      - tools/build_bundle.py
+      - .github/workflows/bundle.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+# the newest commit of a branch wins: a build of an older one still running is stopped, and one
+# started by hand on another branch never stops main's
+concurrency:
+  group: bundle-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Build the bundle
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          python tools/build_bundle.py --out "$RUNNER_TEMP/out/claims.jsonl.gz" \
+            --commit "$(git rev-parse HEAD)" --date "$(git log -1 --format=%cs)"
+      - name: Replace the bundle branch
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/out"
+          cat > README.md <<'TXT'
+          # The claims bank in one file
+
+          Built by the `bundle` workflow of the `main` branch (clinical-cme#801); this branch holds
+          one commit, replaced at every build. `claims.jsonl.gz`: every claim and reading of the
+          bank; the format is described at the top of `tools/build_bundle.py` on `main`. Claims and
+          text CC BY-NC 4.0. Not medical advice.
+          TXT
+          git init -q -b bundle
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Bundle of $GITHUB_SHA"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" bundle
+  # The search's benchmark on this bank (clinical-cme's search_eval.py): about thirty side problems,
+  # searched as a round searches; red when fewer than its floor find a claim worth finding. It
+  # holds nothing back: the newest claims are published first, and a person looks at the search.
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: eliaseythorsson/clinical-cme
+          path: clinical-cme
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: python tools/build_bundle.py --out "$RUNNER_TEMP/claims.jsonl.gz"
+      - run: python clinical-cme/maintain.py search-eval --bundle "$RUNNER_TEMP/claims.jsonl.gz"
