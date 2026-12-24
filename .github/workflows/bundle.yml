@@ -11,6 +11,7 @@ on:
       - "claims/**"
       - "readings/**"
       - decision_points.txt
+      - subjects.txt
       - check.py
       - tools/bank.py
       - tools/build_bundle.py

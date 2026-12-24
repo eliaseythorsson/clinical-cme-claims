@@ -13,16 +13,19 @@ Python 3.8+.
                                           many claims and readings they submitted earlier today
     python3 check.py --cut-points BLUEPRINT --commit SHA
                                           write decision_points.txt from a blueprint.json
+    python3 check.py --cut-subjects SUBJECTS... --commit SHA
+                                          write subjects.txt from clinical-cme's subject list
 
 It refuses a claim without a source or a url; a url (or a full-text url) that is not https or
 names a private, loopback or link-local address; a statement over 500 characters; markup or a link
 in any of a claim's text; text that addresses a model; an unknown decision point: a sub-topic the
 blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not have (against
-decision_points.txt, cut from the default blueprint, so that the check runs offline); an anchor
-over 12 words; a type and a tier that do not fit; in a submission, a standing above checked, a
-signature or an endorsement; in a bank file, a claim of another sub-topic than the file's, an id
-twice (in one file, or in two of the files checked: the tools find a claim by its id alone,
-clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
+decision_points.txt, cut from the default blueprint, so that the check runs offline); a subject
+that is not on the subject list (against subjects.txt, cut from clinical-cme's list;
+clinical-cme#802); an anchor over 12 words; a type and a tier that do not fit; in a submission, a
+standing above checked, a signature or an endorsement; in a bank file, a claim of another
+sub-topic than the file's, an id twice (in one file, or in two of the files checked: the tools
+find a claim by its id alone, clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
 (readings/<DOMAIN>/<sub-topic>.jsonl, or a submission's) must read a claim of the bank's file of
 its sub-topic, name its round as an anonymous hash, not be by the round that wrote the claim, come
 once a round, and say what it read when it disagrees. A submission over 1 MB, or one that takes
@@ -55,6 +58,8 @@ from urllib.parse import urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 POINTS_FILE = os.path.join(HERE, "decision_points.txt")
 BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json"
+SUBJECTS_FILE = os.path.join(HERE, "subjects.txt")
+SUBJECTS_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/subjects*.json"
 
 # ==== COPY from clinical-cme cme_engine/claims_format.py: begin ====
 # ---------------------------------------------------------------- a claim's fields
@@ -81,8 +86,11 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # `pmid:<number>` or a guideline's tag, an empty list when the source cites none (left out: not
 # known); `endorsed`, true when a physician chose the document for the library: the bank's own, as
 # `signed` is, never in a submission. A claim without them reads as before: it never counts as
-# endorsed, nor as independent of another. No other field is allowed, so nothing about a learner
-# reaches a bank file.
+# endorsed, nor as independent of another. `subjects`: what the claim is about, one to
+# CLAIM_SUBJECTS_MAX labels of the subject list (templates/subjects.json, which the bank holds as
+# subjects.txt; issue #802), none twice, by which a search over the whole bank finds it; a claim
+# without it reads as before. No other field is allowed, so nothing about a learner reaches a bank
+# file.
 
 CLAIM_FIELDS = (
     "id",
@@ -108,6 +116,7 @@ CLAIM_OPTIONAL = (
     "signed",
     "history",
     "comments",
+    "subjects",
 )
 CLAIM_EDITABLE = ("statement", "source", "locator", "url", "fulltext_url")  # a physician may edit
 CLAIM_COMMENT_FIELDS = ("at", "note")
@@ -142,6 +151,8 @@ CLAIM_ORIGINS = ("round", "library")
 CLAIM_STATEMENT_MAX = 500  # characters (the owner raised it from 300 on 2026-12-13)
 CLAIM_ANCHOR_MAX_WORDS = 12
 CLAIM_FACT_MAX = 80  # characters
+CLAIM_SUBJECTS_MAX = 6  # labels a claim
+CLAIM_SUBJECT_MAX = 80  # characters a label
 CLAIM_TEXT_MAX = 300  # characters, for the locator and the source's title and body
 CLAIM_NEEDS_SIGNATURE = ("dose", "threshold")  # facts a physician acts on by number
 CLAIM_SIGNED_STANDINGS = ("signed", "contested")  # may hold `signed`: signed, or demoted
@@ -538,6 +549,8 @@ CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_key che
     r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?"
     r"(?:Z|([+-])([0-9]{2}):([0-9]{2}))?)?\Z"
 )
+# a subject's label as the list writes it: lower case, words one space apart (claim_subject_ok)
+CLAIM_SUBJECT_RE = re.compile(r"^[^\W_](?:[ ]?[^\W_]|[ ]?[-'\u2019+/.,()&%])*\Z")
 # what no text holds: a line end, another control character, a lone surrogate
 CLAIM_UNWRITABLE = r"\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff"
 CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"" + CLAIM_UNWRITABLE + r"]+\Z")
@@ -711,11 +724,38 @@ def claim_url_problems(name, url):
     return []
 
 
-def claim_problems(claim, points=None, submission=False):
+def claim_subject_ok(label):
+    """Whether `label` is written as a label of the subject list is: text of at most
+    CLAIM_SUBJECT_MAX characters, lower case, letters, digits and a few marks, one space apart."""
+    return (
+        isinstance(label, str)
+        and len(label) <= CLAIM_SUBJECT_MAX
+        and label == label.lower()
+        and bool(CLAIM_SUBJECT_RE.match(label))
+    )
+
+
+def _claim_subjects_problems(labels, subjects):
+    """What is wrong with a claim's `subjects`; `subjects` as in `claim_problems`."""
+    if not isinstance(labels, list) or not 1 <= len(labels) <= CLAIM_SUBJECTS_MAX:
+        return ["subjects: a list of one to %d labels of the subject list" % CLAIM_SUBJECTS_MAX]
+    if not all(claim_subject_ok(x) for x in labels):
+        return ["subjects: each a label of the subject list, in lower case"]
+    out = []
+    if len(set(labels)) != len(labels):
+        out.append("subjects: a label twice")
+    unknown = [x for x in labels if subjects is not None and x not in subjects]
+    if unknown:
+        out.append("subjects not on the subject list: %s" % ", ".join(unknown))
+    return out
+
+
+def claim_problems(claim, points=None, submission=False, subjects=None):
     """What is wrong with one claim, as a list of lines (empty when nothing is). `points`: the
     blueprint's sub-topics, {id: how many numbered decision points it has} (`bank_points`), or
     only their ids (then a point's number is not checked); None skips that check. `submission`:
-    the claim is submitted, so its standing may be checked at most."""
+    the claim is submitted, so its standing may be checked at most. `subjects`: the subject
+    list's labels, which the claim's own must be among; None (no list at hand) skips that."""
     if not isinstance(claim, dict):
         return ["a claim is a JSON object"]
     out = []
@@ -840,6 +880,8 @@ def claim_problems(claim, points=None, submission=False):
             out.append("fact: a short label, at most %d characters" % CLAIM_FACT_MAX)
         else:
             out.extend(_claim_text_problems("fact", fact))
+    if "subjects" in claim:
+        out.extend(_claim_subjects_problems(claim["subjects"], subjects))
 
     if "standing" in claim:
         standing = claim["standing"]
@@ -978,9 +1020,9 @@ def claim_line(claim):
     return json.dumps({k: claim[k] for k in keys}, ensure_ascii=False)
 
 
-def read_bank_file(text, points=None, point=None, submission=False):
+def read_bank_file(text, points=None, point=None, submission=False, subjects=None):
     """(claims, problems) of a bank file's or a submission's text. `point`: the file's own
-    sub-topic, which every claim's point must name; `points` and `submission` as in
+    sub-topic, which every claim's point must name; `points`, `submission` and `subjects` as in
     `claim_problems`. Each problem is a line "line N: …"; a claim with any problem is left out."""
     claims, problems, seen = [], [], set()
     for n, line in enumerate(text.splitlines(), 1):
@@ -991,7 +1033,7 @@ def read_bank_file(text, points=None, point=None, submission=False):
         except ValueError as e:
             problems.append("line %d: not JSON (%s)" % (n, e))
             continue
-        found = claim_problems(claim, points=points, submission=submission)
+        found = claim_problems(claim, points=points, submission=submission, subjects=subjects)
         if isinstance(claim, dict):
             mine = claim.get("point")
             if point is not None and not (isinstance(mine, str) and claim_subtopic(mine) == point):
@@ -1693,6 +1735,50 @@ def cut_points(blueprint_path, commit, out=POINTS_FILE):
     return points
 
 
+_SUBJECTS = {}  # {path: labels}: the list is asked for once a file read
+
+
+def load_subjects(path=SUBJECTS_FILE):
+    """The labels a claim's `subjects` may hold, from subjects.txt: one a line ("#" at the start
+    of a line starts a comment); None, which checks their form alone, when there is no such file."""
+    if path not in _SUBJECTS:
+        labels = None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                lines = [line.strip() for line in fh]
+            labels = frozenset(x for x in lines if x and not x.startswith("#"))
+        _SUBJECTS[path] = labels
+    return _SUBJECTS[path]
+
+
+def cut_subjects(paths, commit, out=SUBJECTS_FILE):
+    """Write subjects.txt, the labels alone, from the files of clinical-cme's subject list.
+    ValueError for a file that is not one, or a label out of form."""
+    labels = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict) or not isinstance(doc.get("subjects"), dict):
+            raise ValueError("%s is not a subject list" % path)
+        labels.extend(doc["subjects"])
+    bad = [x for x in labels if not claim_subject_ok(x)]
+    if bad or len(set(labels)) != len(labels):
+        raise ValueError("a label out of form or in two files: %r" % bad[:3])
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(
+            "# The labels of clinical-cme's subject list, one a line, which a claim's `subjects`\n"
+            "# are held to. Cut from eliaseythorsson/clinical-cme at %s,\n"
+            "# %s, by\n"
+            "#   python3 check.py --cut-subjects <clinical-cme>/%s --commit <sha>\n"
+            "# Refresh it the same way when the list changes. A label taken off the list makes\n"
+            "# every claim that has it refused: change those claims in the same pull request.\n"
+            % (commit, SUBJECTS_PATH, SUBJECTS_PATH)
+        )
+        fh.write("".join(x + "\n" for x in sorted(labels)))
+    _SUBJECTS.pop(out, None)
+    return labels
+
+
 # ---------------------------------------------------------------- a standing and its readings
 #
 # The bank's own check (clinical-cme#687), not the engine's: a claim's standing agrees with the
@@ -1912,7 +1998,9 @@ def bank_claims(root, subtopic, points=None, cache=None):
         path = os.path.join(root, *bank_path(subtopic).split("/"))
         try:
             with open(path, encoding="utf-8") as fh:
-                found = read_bank_file(fh.read(), points=points, point=subtopic)[0]
+                found = read_bank_file(
+                    fh.read(), points=points, point=subtopic, subjects=load_subjects()
+                )[0]
             cache[subtopic] = {c["id"]: c for c in found}
         except (OSError, UnicodeDecodeError):
             cache[subtopic] = None
@@ -1962,7 +2050,9 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
         if refused:
             return ["submission refused: %s" % p for p in refused], 0
         for path, text in zip(paths, texts):
-            claims, found = read_bank_file(text, points=points, submission=True)
+            claims, found = read_bank_file(
+                text, points=points, submission=True, subjects=load_subjects()
+            )
             count += len(claims)
             problems.extend("%s:%s" % (path, p[len("line ") :]) for p in found)
         for path, text in zip(readings, texts[len(paths) :]):
@@ -1999,7 +2089,9 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             continue
         mine = theirs = None  # the sub-topic's claims and readings, for the standings
         if folder == BANK_FOLDER:
-            found_items, found = read_bank_file(text, points=points, point=point)
+            found_items, found = read_bank_file(
+                text, points=points, point=point, subjects=load_subjects()
+            )
             mine, theirs = found_items, bank_readings(root, point, points)
             # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
             # patch a claim by its id alone (clinical-cme#689); a file is the file it is, not its
@@ -2064,7 +2156,10 @@ def main(argv=None):
         help="claims and readings the submitter submitted earlier today",
     )
     parser.add_argument("--cut-points", metavar="BLUEPRINT", help="write decision_points.txt")
-    parser.add_argument("--commit", help="the clinical-cme commit the blueprint is from")
+    parser.add_argument(
+        "--cut-subjects", nargs="+", metavar="SUBJECTS", help="write subjects.txt from its files"
+    )
+    parser.add_argument("--commit", help="the clinical-cme commit the file cut is from")
     args = parser.parse_args(argv)
     if args.cut_points:
         if not args.commit:
@@ -2074,6 +2169,11 @@ def main(argv=None):
             "decision_points.txt: %d sub-topics, %d decision points"
             % (len(points), sum(points.values()))
         )
+        return 0
+    if args.cut_subjects:
+        if not args.commit:
+            parser.error("--cut-subjects needs --commit, the clinical-cme commit it is cut from")
+        print("subjects.txt: %d labels" % len(cut_subjects(args.cut_subjects, args.commit)))
         return 0
     if args.readings and not args.submission:
         parser.error("--readings is part of a submission: give --submission")

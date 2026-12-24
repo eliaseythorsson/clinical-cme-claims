@@ -145,6 +145,6 @@ are and let `tools/merge_inbox.py` decide.
     count), `unreadable` (submissions the merge failed on, by count and with each refusal's error
     type: read again next run; more than one in a run, or the same type on several, points at the
     tools, not the documents: say so) and `unchecked`
-    (submissions without a checksum, from an engine that wrote none), and the pull request's
-    number. When `quarantined` is not empty, a fourth line: "set aside N lines of the bank:
+    (submissions without a checksum, from an engine that wrote none), `labels_dropped` (claims
+    filed without a label the bank's list lacks, by count), and the pull request's number. When `quarantined` is not empty, a fourth line: "set aside N lines of the bank:
     <each file with its line numbers>; the owner mends them and puts them back". No claim text.

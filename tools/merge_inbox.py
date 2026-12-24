@@ -24,7 +24,9 @@ wrote none, up to 8.13.0, and counted `unchecked`: bank.checksum_problem),
 over 1 MB, or past 300 claims and readings from its submitter on its day (counted over the dump,
 by the database's day: below);
 each claim then enters with standing checked, `round` set from the submission's (the entry check
-in submission mode, and the resolved-address check of its url and full-text url: DNS here, never
+in submission mode, after its `subjects` that are not on the subject list are taken off: an
+unknown label costs the label, not the claim, and the summary's `labels_dropped` names it; and
+the resolved-address check of its url and full-text url: DNS here, never
 in check.py; a host that resolves to no address, or to a private, loopback, link-local or
 reserved one, refuses the claim); a claim whose url names a document the bank holds under one
 title takes that title (`titled`: bank.bank_title, clinical-cme#447); a claim already in the
@@ -97,7 +99,9 @@ the dump, never the submission's own `created`), else the run's day.
 Writes the touched claims and readings files, and the refusals ({submission: path, reason, at},
 one a refused thing) to OUT.json; prints a summary (counts, the paths of the submissions and
 signatures handled, check problems, `retry`: the paths refused whole for their checksum or as
-`unreadable`: the paths the merge raised on; `quarantined`: the bank's own lines set aside).
+`unreadable`: the paths the merge raised on; `quarantined`: the bank's own lines set aside;
+`labels_dropped`: {submission, claim, dropped, labels} for each claim filed without some of its
+labels).
 With `--state` (a file holding the inbox page's `state/merged` data as the job read it; the
 first night is the state the owner seeds, `{"last": null, "merged_ids": []}`, never a missing
 file or document, so a state the job failed to read or save cannot shrink `merged_ids` to one
@@ -199,6 +203,31 @@ def _by_today(item, field, at):
     if isinstance(item, dict) and check.claim_ahead(item.get(field), at):
         return dict(item, **{field: at[:10]})
     return item
+
+
+# Whether a submitted claim is filed with its `subjects`. Not yet: a plugin from before
+# clinical-cme#848 refuses the whole file of a sub-topic when one claim in it has the field, so the
+# owner turns this on once every install that reads the bank is updated (FORMAT.md, "Where a claim lives").
+LABELS_TAKEN = False
+
+
+def _known_labels(claim, labels):
+    """(the claim with those of its `subjects` that are among `labels`, each once and at most
+    CLAIM_SUBJECTS_MAX; those taken off). `labels` None: there is no list to hold them to."""
+    named = claim.get("subjects") if isinstance(claim, dict) else None
+    if labels is None or not isinstance(named, list):
+        return claim, []
+    known = [x for x in named if isinstance(x, str) and x in labels]
+    kept = list(dict.fromkeys(known))[: check.CLAIM_SUBJECTS_MAX]
+    if len(kept) == len(named):
+        return claim, []
+    claim = {k: v for k, v in claim.items() if k != "subjects"}
+    if kept:
+        claim["subjects"] = kept
+    off = list(named)
+    for x in kept:
+        off.remove(x)
+    return claim, off
 
 
 AHEAD_WHY = "at: more than a day after this run; sign it again with the right date"
@@ -346,6 +375,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         "retry": [],
         "unreadable": [],
         "quarantined": aside["quarantined"],
+        "labels_dropped": [],
     }
 
     def refuse(where, reason):
@@ -360,7 +390,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
         """(the bank after one submission, what it adds to the run: `got`). It changes nothing
         of the run itself, so a submission it raises on leaves nothing behind."""
         got = dict.fromkeys(COUNTS, 0)
-        got.update(why=[], retry=False, day=None, filed=[], touched=set())
+        got.update(why=[], retry=False, day=None, filed=[], touched=set(), labels=[])
         got["candidates"] = {"findings": [], "disputed": []}
         data = sub.get("data")
         who = _submitter(path)
@@ -393,7 +423,12 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
                 claim = dict(claim, round=rnd)  # the submission's round, whatever the line says
             claim = _by_today(claim, "checked", at)
             cid = claim.get("id") if isinstance(claim, dict) else None
-            found = check.claim_problems(claim, points=points, submission=True)
+            claim, off = _known_labels(
+                claim, check.load_subjects() if LABELS_TAKEN else frozenset()
+            )
+            found = check.claim_problems(
+                claim, points=points, submission=True, subjects=check.load_subjects()
+            )
             if not found:
                 found = B.claim_hosts_problems(claim, resolver, cache)
             if found:
@@ -414,6 +449,13 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             )
             if bank["changed"]:
                 got["claims"] += 1
+                if off:  # only what is written as a label is: the rest is a submitter's own text
+                    named = [x for x in off if check.claim_subject_ok(x)][
+                        : check.CLAIM_SUBJECTS_MAX
+                    ]
+                    got["labels"].append(
+                        {"submission": path, "claim": cid, "dropped": len(off), "labels": named}
+                    )
                 got["touched"].add(check.claim_subtopic(claim["point"]))
             else:
                 reasons.append("claim %s: %s" % (cid, bank["log"][0]["text"]))
@@ -511,6 +553,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             day_counts[day] = day_counts.get(day, 0) + n
         for name in COUNTS:
             out[name] += got[name]
+        out["labels_dropped"].extend(got["labels"])
         new_readings.extend(got["filed"])
         touched.update(got["touched"])
         for name in ("findings", "disputed"):
