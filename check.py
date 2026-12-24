@@ -1799,8 +1799,7 @@ def claim_not_independent(a, b):
         return "the ids of the documents cannot be compared"
     said = [{k for k, _ in x} for x in cited]
     if (
-        "tag" in said[0] | said[1]
-        or said[0] - kinds[1]
+        said[0] - kinds[1]  # no document has a tag of its own, so one is never compared
         or said[1] - kinds[0]
         or (said[0] and said[1] and len(said[0] | said[1]) > 1)
     ):
