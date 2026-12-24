@@ -1628,13 +1628,13 @@ def _claim_title(claim):
 # found: every step below that cannot compare says "not shown", and the two count as one source.
 
 # letters that no accent folding takes to ASCII
-CLAIM_LETTERS = {
-    ord(c): to
-    for pair in ("øo", "đd", "ðd", "łl", "ıi", "ħh", "ŋn", "ØO", "ĐD", "ÐD", "ŁL", "ĦH", "ŊN")
-    for c, to in (pair,)
-}
-CLAIM_LETTERS.update({ord("æ"): "ae", ord("œ"): "oe", ord("þ"): "th", ord("ß"): "ss"})
-CLAIM_LETTERS.update({ord("Æ"): "AE", ord("Œ"): "OE", ord("Þ"): "TH"})
+CLAIM_LETTERS = str.maketrans(
+    {
+        **{"ø": "o", "đ": "d", "ð": "d", "ł": "l", "ı": "i", "ħ": "h", "ŋ": "n"},
+        **{"Ø": "O", "Đ": "D", "Ð": "D", "Ł": "L", "Ħ": "H", "Ŋ": "N"},
+        **{"æ": "ae", "œ": "oe", "þ": "th", "ß": "ss", "Æ": "AE", "Œ": "OE", "Þ": "TH"},
+    }
+)
 CLAIM_NAME_BEFORE = re.compile(r"^(?:(?:dr|prof|professor|mr|mrs|ms|sir|dame)\b[.\s]*)+", re.I)
 CLAIM_NAME_AFTER = re.compile(
     r"[\s,]+(?:jr|sr|junior|senior|ii|iii|iv|2nd|3rd|ph\.?\s?d|d\.?phil|m\.?sc|b\.?sc|dr\.?med)\.?\Z",
