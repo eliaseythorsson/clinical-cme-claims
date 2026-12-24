@@ -44,6 +44,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   page, which drafts suggested edits there for him to accept or reject (clinical-cme#436); it
   never writes to the bank; it reads guideline text from the private `cme-library` and runs as a step of the weekly claims task (clinical-cme#459). `tools/suggest_check.py` checks a drafted edit with `check.py`'s rules
   and the eight-word test against the source and the comment
+- `tools/bank_push.py`: the checks a session runs before it pushes, for a private bank, where
+  GitHub runs none (clinical-cme#835; FORMAT.md, "Checked in the session"); `private_bank/`: what
+  a private bank has in place of this repository's own files
 - `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`; the
   workflow also runs ruff 0.16.9 (`ruff format . && ruff check .`, settings in `pyproject.toml`)
 

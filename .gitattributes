@@ -1,0 +1,7 @@
+# the bank's line files merge claim by claim, not line by line (tools/merge_lines.py), where the
+# driver is set: tools/bank_push.py sets it for its own merges; elsewhere git merges as text
+claims/**/*.jsonl merge=bank
+readings/**/*.jsonl merge=bank
+empty/**/*.jsonl merge=bank
+quarantine/** merge=bank
+candidates/*.jsonl merge=bank
