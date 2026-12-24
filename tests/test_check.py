@@ -128,6 +128,15 @@ class TheEntryCheck(unittest.TestCase):
         self.refuses("13 words", anchor=" ".join(["word"] * 13))
         self.refuses("missing: anchor", anchor=None)
 
+    def test_the_kind_of_document_and_what_the_claim_rests_on(self):
+        # clinical-cme#794
+        self.assertEqual(problems(tier=3, type="review", rests_on=[], endorsed=True), [])
+        self.assertEqual(problems(type="guideline", rests_on=["pmid:12", "WS widgets 2031"]), [])
+        self.refuses("not tier 1", tier=1, type="review")
+        self.refuses("type: one of", type="blog")
+        self.refuses("rests_on:", rests_on=["10.1000/widget"])
+        self.refuses("endorsed: the bank's own", submission=True, endorsed=True)
+
     def test_the_other_fields(self):
         self.refuses("kind:", kind="opinion")
         self.refuses("tier:", tier=4)

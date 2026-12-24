@@ -134,6 +134,19 @@ class WriteBank(Bank):
 
 
 class Submissions(Bank):
+    def test_a_submission_cannot_endorse_a_claim_or_file_a_review_as_a_guideline(self):
+        # clinical-cme#794; the merge files only the claim whose type fits its tier
+        rows = [
+            claim("n1", tier=3, type="review", endorsed=True),
+            claim("n2", tier=1, type="review"),
+            claim("n3", tier=3, type="review", rests_on=["pmid:12"]),
+        ]
+        out = self.merge([submission(1, "ab" * 8, rows)])
+        self.assertEqual(out["claims"], 1)
+        held = self.claims()
+        self.assertEqual(sorted(held), ["b1", "b2", "n3"])
+        self.assertEqual((held["n3"]["type"], held["n3"]["rests_on"]), ("review", ["pmid:12"]))
+
     def test_claims_and_readings_are_filed_and_a_second_reading_dropped(self):
         sub = submission(
             1,

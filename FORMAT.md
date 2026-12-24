@@ -40,9 +40,16 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `fact` | Optional: a short label of the fact (at most 80 characters), the same on two claims that state the same fact from different sources |
 | `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
+| `type` | Optional: the kind of document it comes from, which must fit the tier: `guideline` or `product text` (1), `trial` or `systematic review` (2), `review` or `teaching` (3) |
+| `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or a guideline's tag; empty when the source cites none, left out when that is not known |
+| `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
 | `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
+
+A claim without `type`, `rests_on` and `endorsed` is valid and reads as before; it never counts as
+endorsed, nor as independent of another (clinical-cme#794). An engine from before these fields refuses
+a bank file that holds one of them, and says how to go on without that sub-topic's claims.
 
 No other field is allowed: nothing about a learner goes into the bank.
 
