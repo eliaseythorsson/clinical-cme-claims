@@ -11,3 +11,8 @@ ignore = ["UP031", "SIM114"]
 
 [tool.ruff.lint.pycodestyle]
 max-line-length = 120
+
+# tools/candidates.py is a module beside the scripts; the data folder candidates/ has the same name.
+# Without this line ruff sorts the imports another way once that folder exists.
+[tool.ruff.lint.isort]
+known-third-party = ["candidates"]
