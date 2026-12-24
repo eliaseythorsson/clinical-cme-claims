@@ -13,6 +13,7 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   library only); `python3 check.py`
 - `decision_points.txt`: the sub-topics the check knows, each with its number of decision
   points, cut from clinical-cme's default blueprint
+- `subjects.txt`: the labels a claim's `subjects` may hold, cut from clinical-cme's subject list
 - `tools/build_bundle.py`: every claim and reading in one compressed file, which the workflow
   `bundle` publishes to the branch `bundle` each time `main` changes and a round fetches to
   search the whole bank (clinical-cme#801; FORMAT.md, "The bundle")

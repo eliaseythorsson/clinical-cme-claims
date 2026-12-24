@@ -217,7 +217,9 @@ def plan(root=B.ROOT, points=None):
             after[rel] = "".join(p for n, p in enumerate(pieces, 1) if n not in refused)
 
     for rel, sub, text in _files(root, check.BANK_FOLDER):
-        claims, problems = check.read_bank_file(text, points=points, point=sub)
+        claims, problems = check.read_bank_file(
+            text, points=points, point=sub, subjects=check.load_subjects()
+        )
         refused = _refused(problems)
         kept[sub] = {c["id"]: c for c in claims}
         pieces = text.splitlines(keepends=True)

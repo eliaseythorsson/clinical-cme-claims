@@ -21,6 +21,24 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 
     python3 check.py --cut-points <clinical-cme>/plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json --commit <sha>
 
+A claim's `subjects` are labels of clinical-cme's subject list (`templates/subjects.json` and any
+`subjects_2.json` … beside it, which also hold each label's synonyms, spellings, drug names and
+broader labels). The bank holds the labels alone, in `subjects.txt`, cut the same way and held
+equal to the list by `tests/test_parity.py`:
+
+    python3 check.py --cut-subjects <clinical-cme>/plugins/clinical-cme/skills/clinical-cme/templates/subjects*.json --commit <sha>
+
+A label taken off the list makes every claim that has it refused, so change those claims in the
+pull request that refreshes the file. A label is added in clinical-cme first, then here, then
+used on a claim.
+
+**No claim gets `subjects` before every install that reads this bank is updated.** An engine from
+before clinical-cme#848 refuses a whole sub-topic's file when one claim in it has the field, and its
+rounds go on without those claims. The order is in clinical-cme's ADR 0045: the plugin first, on
+every device and in every scheduled task, and only then the first labelled claim. Until then the
+merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
+`tools/merge_inbox.py`, false; the owner turns it on).
+
 ## A claim
 
 | Field | What it holds |
@@ -45,6 +63,7 @@ the blueprint's sub-topics or points change, refresh it from a clinical-cme chec
 | `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
 | `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
+| `subjects` | Optional: what the claim is about, one to six labels of the subject list, none twice, by which a search over the whole bank finds it (clinical-cme#802); a label not on the list is refused in a bank file, and taken off a submitted claim. A claim without it reads as before. Labels change no statement, standing, signature or id |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
 A claim without `type`, `rests_on` and `endorsed` is valid and reads as before; it never counts as
@@ -134,6 +153,10 @@ that the merge fails on for any reason, is refused whole too, and no submission 
 (clinical-cme#688). One the merge fails on ("could not be read") leaves nothing in the bank; the
 fault may be the tools' own, so it is read again like a checksum refusal (`retry`, below, a last
 refusal in the fourth run) and named in the summary's `unreadable`, which the job reports.
+Once labels are taken (above), a submitted claim's `subjects` that are not on the subject list, that
+stand twice or that are more than six are taken off and the claim is filed (clinical-cme#802): the
+submitter's plugin may have a newer list than the bank. The summary's `labels_dropped` names each
+such claim.
 
 The document on the inbox page is `{round, created, claims, readings, engine, checksum}`, and a
 close's may hold `findings` and `disputed` too ("Candidates", above). A
