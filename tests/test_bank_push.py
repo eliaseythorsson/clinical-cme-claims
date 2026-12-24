@@ -172,6 +172,28 @@ class Push(MadeUpBank):
         self.assertEqual((self.there(), self.git("two", "rev-parse", "HEAD")), (first, mine))
         self.assertEqual(self.git("two", "status", "--porcelain"), "")
 
+    def test_a_pushed_branch_that_meets_a_conflict_goes_on_from_what_was_pushed(self):
+        # as the weekly task does it (tools/signatures_prompt.md's task, clinical-cme#843): a first
+        # step was pushed; the second meets a claim that a round changed on main meanwhile
+        self.add("one", claim("w-3"))
+        self.assertEqual(self.push("one")[0], 0)
+        last = self.git("one", "rev-parse", "HEAD")
+        third = claim("w-3")
+        self.put("one/" + CLAIMS, lines([claim("w-1", "Mine."), claim("w-2"), third]))
+        self.commit("one")
+        self.put("two/" + CLAIMS, lines([claim("w-1", "A round's."), claim("w-2")]))
+        self.commit("two")
+        self.assertEqual(self.push("two", "--main")[0], 0)
+        self.assertIn("both sides: w-1", self.push("one")[1]["error"])
+        self.git("one", "reset", "-q", "--hard", last)
+        self.assertEqual(self.push("one")[0], 0)  # main comes in
+        self.put("one/" + CLAIMS, lines([claim("w-1", "Mine, again."), claim("w-2"), third]))
+        self.commit("one")
+        code, out, err = self.push("one", "--main")
+        self.assertEqual(code, 0, (out, err))
+        got = {c["id"]: c["statement"] for c in self.claims_there()}
+        self.assertEqual((got["w-1"], len(got)), ("Mine, again.", 3))
+
     def test_two_changes_that_each_pass_but_not_together_are_not_pushed(self):
         # one id, filed by each session in another file: no line conflicts, the whole bank does
         self.add("one", claim("w-3"))

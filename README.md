@@ -53,6 +53,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   a private bank has in place of this repository's own files
 - `tools/copy_bank.py`: copies the whole bank into its owner's private one, again as often as
   needed, and compares the two (clinical-cme#836; FORMAT.md, "The copy into a private bank")
+- `tools/signatures_prompt.md`: the owner's signatures into a private bank, a step of the weekly
+  task there (clinical-cme#843); this public bank keeps `nightly_prompt.md`
 - `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`; the
   workflow also runs ruff 0.16.9 (`ruff format . && ruff check .`, settings in `pyproject.toml`)
 
