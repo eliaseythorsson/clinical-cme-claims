@@ -12,9 +12,9 @@ tests and format. Only README.md and the workflows are the private bank's own: t
 `private_bank/`. COPIED_FROM.json there names the commit that was copied.
 
 It can be run again, and brings what changed here since. What the private bank changed itself stays:
-files are joined entry by entry (tools/merge_lines.py). Nothing else in the private repository is
-read into, changed or taken out. The tools have one source, this repository: one changed there is a
-refusal.
+files are joined entry by entry (tools/merge_lines.py), and a decision_points.txt it cut itself is
+left as it is. Nothing else in the private repository is read into, changed or taken out. The tools
+have one source, this repository: one changed there is a refusal.
 
 It refuses, and writes nothing, when GitHub does not say that DIR's repository is private; when this
 clone is not at the public bank's newest main, or DIR not at the private one's (a copy there that has
@@ -57,6 +57,9 @@ from repo import (  # noqa: E402 -- beside this file
 
 PRIVATE = "private_bank/"
 SUCCESSORS = "successors.json"
+# cut from clinical-cme's blueprint in either bank (there by tools/point_proposals.py, #808), and
+# held to it by bank_push's parity: what the private one cut itself stays
+CUT = "decision_points.txt"
 FOLDERS = ("claims/", "readings/", "empty/", "quarantine/", "candidates/")  # one entry a line
 SHOWN = 50  # ids a list names at most; the counts are whole
 
@@ -126,7 +129,7 @@ def join(base, there, here, first, replace):
     out, way, tools, both = {}, [], [], []
     for path in sorted(set(base) | set(here)):
         was, mine, new = base.get(path), there.get(path), here.get(path)
-        if mine == new:
+        if mine == new or (path == CUT and not first and mine not in (None, was)):
             continue
         if first and mine is not None and path not in replace:
             way.append(path)
@@ -228,7 +231,9 @@ def compare(base, there, here):
             else:
                 found["missing"].append(key)
         elif t[key] != line:
-            if b.get(key) == line and key[0] != "files":
+            if key[1] == CUT and t[key] != b.get(key, t[key]):
+                own += 1
+            elif b.get(key) == line and key[0] != "files":
                 own += 1
             else:
                 found["different"].append(key)

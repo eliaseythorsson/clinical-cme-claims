@@ -232,6 +232,19 @@ class Copy(MadeUpBank):
         self.assertEqual(self.copy("--compare")[1]["different"], ["check.py"])
         self.refused("its source is here: check.py")
 
+    def test_the_list_of_points_cut_there_stays_and_is_no_difference(self):
+        self.first()
+        mine = self.read("private/decision_points.txt") + "# cut again\n"
+        self.put("private/decision_points.txt", mine)
+        self.put("private/proposals/points.jsonl", '{"id": "pp-1"}\n')
+        self.commit("private")
+        self.git("private", "push", "-q", "origin", "main")
+        self.change("public", CLAIMS, [CORROBORATED, SIGNED, claim("w-3")])
+        code, out, err = self.copy()
+        self.assertEqual((code, out["differences"], out["changed_there"]), (0, 0, 1), (out, err))
+        self.assertEqual(self.read("private/decision_points.txt"), mine)
+        self.assertEqual(self.read("private/proposals/points.jsonl"), '{"id": "pp-1"}\n')
+
     def test_changes_that_are_not_committed_there_are_not_mixed_in(self):
         self.put("private/README.md", "Half a copy.\n")
         code, out, _ = self.copy("--replace", "README.md")

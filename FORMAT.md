@@ -417,6 +417,20 @@ second time goes on the owner's list in the weekly report. The weekly run writes
 one PR, "Passage claims w<date>: points left empty", with auto-merge on; a point that later gets
 a claim of its own is taken out of it. Ids, tags and hashes only: never a guideline's wording.
 
+## Points proposed
+
+In the owner's private bank alone, `proposals/points.jsonl` holds the decision points proposed to him
+(clinical-cme#808; its `docs/tasks/point-proposals.md`), one a line: `id`, `subtopic`, `subject` (the
+label the claims share), `text` (what is to be decided), `tag` (what it rests on), `claims` (the ids
+behind it), `proposed` (the day), `state` (`open`, `approved`, `rejected` or `filed`), and once he has
+answered `decided`, and once filed `point`. `tools/point_proposals.py` writes it and nothing else
+does. A rejected line stays: it is what keeps the proposal from coming back. The check does not read
+this folder, no round does, and it is in no bundle. The tool refuses to write in a repository that
+GitHub does not call private.
+
+Its `file` also cuts `decision_points.txt` again when the blueprint has a new point. The copy from the
+public bank then leaves that file as it is there.
+
 ## The check
 
     python3 check.py                       every bank file under claims/, readings/ and empty/
