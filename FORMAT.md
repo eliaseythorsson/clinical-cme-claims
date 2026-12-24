@@ -49,7 +49,7 @@ merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
 | `kind` | `recommendation`, `dose`, `threshold`, `test_accuracy`, `trial_result`, `mechanism` or `epidemiology` |
 | `tier` | `1` guideline or product text; `2` trial or systematic review; `3` review, open textbook, society page |
 | `source` | `{"title", "body", "year"}`: the source's title, who published it, and its year (an integer, or `null` when the page gives none) |
-| `url` | The page it was read on: an https address, never a private, loopback or link-local one |
+| `url` | The page it was read on: an https address, never a private, loopback or link-local one. A submission's holds no quote, backtick or `$(` either (`%27` for a quote), nor does its `fulltext_url`: an audit hands it to a reader in the shell |
 | `locator` | Where on the page: a section, table or paragraph |
 | `anchor` | At most 12 words from the page, to find the place. A claim from the library (`origin` `library`) may leave it out |
 | `standing` | How far it has been read against its source (below) |
@@ -59,16 +59,20 @@ merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
 | `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
 | `type` | Optional: the kind of document it comes from, which must fit the tier: `guideline` or `product text` (1), `trial` or `systematic review` (2), `review` or `teaching` (3) |
-| `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or a guideline's tag; empty when the source cites none, left out when that is not known |
+| `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or, with neither, a guideline's tag (which cannot be compared, so the claim then corroborates no other); empty when the source cites none, left out when that is not known |
+| `authors` | Optional: every author of the document (at most 200), each as `Surname AB` (another form cannot be compared); a body only when no person is named; left out when the page does not say, never `et al.` |
+| `ids` | Optional: the document's own `doi:10...` and `pmid:<number>`, one of each at most |
+| `same_fact` | Optional, the bank's own: the claims that a reader judged to state the same fact, each `{"claim", "point", "round", "date", "counts"}`: the other claim, the reading that judged it, and whether the two corroborated each other when both were last looked at (a note: `claim_uses` works it out from the two claims); never in a submission |
 | `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
-| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
+| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit, or a correction against the page (below), replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
 | `subjects` | Optional: what the claim is about, one to six labels of the subject list, none twice, by which a search over the whole bank finds it (clinical-cme#802); a label not on the list is refused in a bank file, and taken off a submitted claim. A claim without it reads as before. Labels change no statement, standing, signature or id |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
-A claim without `type`, `rests_on` and `endorsed` is valid and reads as before; it never counts as
-endorsed, nor as independent of another (clinical-cme#794). An engine from before these fields refuses
-a bank file that holds one of them, and says how to go on without that sub-topic's claims.
+A claim without `type`, `rests_on`, `authors`, `ids`, `same_fact` and `endorsed` is valid and reads as before; it never counts as
+endorsed, nor as independent of another (clinical-cme#794, #796). The engine
+cuts a bank's claim to the fields it knows, so an older one reads the claim without them; a submission with an
+unknown field is refused, so the tools must know these before a round sends them.
 
 No other field is allowed: nothing about a learner goes into the bank.
 
@@ -102,6 +106,11 @@ one already on file out of `readings/`, and lets one that disagrees make the cla
 (clinical-cme#700). A physician's dispute is written as
 `contested`, without `signed`, until the claim is signed again.
 
+**A correction against the page.** A claim found to say something else than its page is corrected in
+a pull request, read by a second reader: the claim keeps its id, its earlier version goes on its
+`history` as an edit's does, and it reads as `checked`. A signed claim is never corrected so: it
+waits for a physician, on the signing page.
+
 A submission enters as `checked` at most; only the job that merges submissions, and a physician's
 signature, raise a standing. A signature is not final: a weekly job demotes a signed claim to
 `contested` when at least three later rounds read it differently since its signature and their
@@ -109,10 +118,23 @@ readings outnumber those that agree (a reading dated on the signature's day coun
 only readings after the latest signature count); until it is signed again it may do only what a corroborated
 claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
-independent source before it is taught; a tier 3 claim carries a key only with that second source
-and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
+independent source before it is taught, and a tier 3 claim carries a key only with one ("Two
+sources", below), or, `endorsed`, once it is corroborated or signed (clinical-cme#795). A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
 round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
+
+## Two sources
+
+Two claims corroborate each other when a reader judged that they state the same fact, both are
+`corroborated` or `signed` with no open dispute, their figures are the same (`claim_figures_agree`), and
+their documents are shown to be independent (`claim_not_independent`): both give `authors`, `rests_on` and an
+id of one kind, and it is another document, with no author in common, neither resting on the other and no
+study or guideline in common. What is missing on either side, or cannot be compared (a body, a name in
+another form, a tag, a DOI against a PubMed id), is not shown, and the two count as one source. A claim that is
+not at hand corroborates nothing. The tools write `counts` again over the whole bank each time they write it. A
+physician's edit of either claim takes the judgement off both, whatever day it is dated. A shared `fact`
+label settles nothing. It is no reading of a dose, threshold or figure, and a contested claim stays
+contested (clinical-cme#796, ADR 0033).
 
 ## Readings
 
@@ -126,6 +148,7 @@ line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
 | `round` | The round that read it, as an anonymous hash (16 to 64 lowercase hex digits), never a name |
 | `date` | The date it was read, `YYYY-MM-DD` |
 | `verdict` | `agree` or `disagree` |
+| `same_as` | Optional, only when it agrees: another claim of the bank, `<id>@<point>`, that the reader judged to state the same fact |
 | `says` | Only when it disagrees, and then required: what it read there, in its own words, plain text, at most 500 characters |
 
 | `exact` | The bank's own, only on a reading that agrees with a claim from the library (`origin` `library`): the mark of the whole-library run (below), 32 lowercase hex digits |
@@ -254,6 +277,31 @@ finding stays; one that fails is dropped. A disputed entry leaves the file
 once its claim is read again on or after the entry's date by the audit (`R`), by another round's
 disagreeing reading, or by a signature: an ordinary round's agreeing reading leaves it waiting.
 
+## The signing page's queue
+
+Many more claims wait for a physician than one reads, and the page loads its queue whole. So
+`tools/build_queue.py` writes at most 400 claims (about 350 KB) to `data/queue.json`: the contested
+first (at most half while others wait; of them those named by `--keep`, then those demoted from
+signed), then the claims with a suggested edit open on the page (`--keep`), then those a round wrote
+itself, the newest first, since a card may wait for them (at most a quarter), then the most used (at
+most a quarter), then a fair spread over domains, sub-topics and
+kinds, the sub-topics with the fewest signed claims first. A claim that is signed makes room for the
+next. `count` is how many wait in all, `shown` how many the file holds, `waiting` the count by
+reason. A claim outside the queue waits as before: nothing about it changes, and it can be signed on
+its card in the owner's deck.
+
+## How large the bank may grow
+
+Tried on 150,000 invented claims (2026-12-23; 84 MB of lines, 3,570 in the largest sub-topic),
+processor time on a shared two-core machine: `check.py` 11 seconds, all tests 45, a merge of 960
+claims, 480 readings and 300 signatures 27, the demote 24, a lapse of 20 guidelines 29, with less
+than 800 MB of memory. All of it grows in step with the claims, so the required checks would pass
+three minutes near a million. The repository packs to 18 MB. The largest claims file is 2 MB, far
+from the 50 MB GitHub warns at; a round fetches one such file, and one of readings, for each
+sub-topic it plans. What does not grow is reading: the audit reads 50 claims a week and one
+physician signs some hundreds, so most claims stay `checked`, taught but not keyed or carded until
+a round reads them again.
+
 ## The nightly merge and the weekly demote
 
 The owner's scheduled tasks run them (`tools/nightly_prompt.md`, `tools/weekly_prompt.md`), each
@@ -334,20 +382,31 @@ The weekly task checks a sample of the bank against its sources and lapses what 
 replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
-    python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py file [--readings FILE] [--sample FILE] [--dry-run]
+    python3 tools/audit.py pairs --out FILE [--n 5]
     python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
 the same for the same bank, seed and date. It leaves out claims that are `withdrawn` or `lapsed`
-and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `pool`,
+and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `by_tier`, `pool`,
 `excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
-`point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
+`point`, `kind`, `tier`, `source`, `url`, `fulltext_url` and `locator`, nothing else, for a reader to
+check: in the library's text where it holds the document, otherwise on the claim's own page, opened with
+the shell reader. The readings that come back
 are written as ordinary readings, one a line, into a file of their own.
 
 Until 72 claims of a kind have been read, a **dose** and a **threshold** each get two fifths of the
 sample (20 of 50 each; the size stays `--n`, and every other kind keeps at least one), so that their
 own error rate becomes known (clinical-cme#756); then each goes back to its share of the pool.
+
+At least five of the sample are of **tier 2 or 3** while the pool has as many (clinical-cme#806). Each
+takes the place of a tier 1 claim of its kind, so the size and the share of doses and thresholds stay.
+
+`pairs` lists claims that may state the same fact from two independent sources and that nobody has judged
+("Two sources", above). It judges nothing: a reader who agrees with the first against its page, and finds
+that the other states the same fact, writes `same_as` in that reading. Only claims that name their
+authors, an id of their own and what they rest on, and that give the same figures, can be paired; `without_authors` counts the others.
 
 `rates` prints how often a later reader disagreed, by kind of claim, and writes nothing. It counts
 claims, not readings: of the claims with a reading, those with at least one that disagrees, with the
@@ -356,7 +415,8 @@ say": with 72 read and none differing, the interval ends just under 5%, the pass
 rule). **Enough read is not safe**: one that differs of 72 leaves up to 7.5% wrong not ruled out, and
 the line says so. Beside the rate, not in it: how many of the claims read a physician later withdrew,
 and how many he later edited. It says whose claims were read (`origin`): a figure from claims written
-from the library's text says nothing of those a round wrote from the web. The total is of the claims
+from the library's text says nothing of those a round wrote from the web. `types` gives the same rate by
+type of document (a claim's `type`, or its tier where it gives none). The total is of the claims
 read, not the bank's own rate, since doses and thresholds are sampled above their share. `lines`
 holds all of it as one line each, for the weekly report. A claim whose page the reader could not find
 has no reading; a claim retired by a pull request that removes its reading with it leaves no trace in
@@ -371,6 +431,8 @@ standing changed. A round's second reading of a claim is dropped; a reading of n
 a `withdrawn` or `lapsed` one, from the round that wrote the claim, or dated after today (UTC) is
 refused and reported, and not written. No session copies a reading into `readings/` or edits a standing by hand. An audit's
 reading counts as any round's reading does (the audit's round is a hash of the run's name).
+With `--sample` (the file `sample` wrote) it reports the sampled claims that came back with no reading,
+`not_read`, by type of document: a page that could not be opened gives no reading.
 Without `--readings` the command applies the readings already in `readings/` that a standing does
 not show, and nothing else.
 
@@ -410,6 +472,7 @@ never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay a
 successor record, no lapse. The format's own transition (`new_edition`) does the change, one
 sub-topic at a time. A bank with a line the check refuses is refused before anything is written
 (the shared read's guard, above).
+It prints the first 100 ids it lapsed (`lapsed`) and counts them all (`lapsed_count`, `by_tag`).
 `--date` is the day of the run, printed in the report only: the format has no lapse date (a
 claim's `checked` stays the day it was checked; the commit dates the lapse). `--dry-run` writes
 nothing.
@@ -432,6 +495,21 @@ added, a new edition on record, or the decision naming other sources). A point l
 second time goes on the owner's list in the weekly report. The weekly run writes the record in
 one PR, "Passage claims w<date>: points left empty", with auto-merge on; a point that later gets
 a claim of its own is taken out of it. Ids, tags and hashes only: never a guideline's wording.
+
+## Points proposed
+
+In the owner's private bank alone, `proposals/points.jsonl` holds the decision points proposed to him
+(clinical-cme#808; its `docs/tasks/point-proposals.md`), one a line: `id`, `subtopic`, `subject` (the
+label the claims share), `text` (what is to be decided), `tag` (what it rests on: only what the
+blueprint cites already, empty when it cites none of it), `uncited` (how many of its claims rest on a
+guideline the blueprint does not cite), `claims` (the ids behind it), `proposed` (the day), `state` (`open`, `approved`, `rejected` or `filed`), and once he has
+answered `decided`, and once filed `point`. `tools/point_proposals.py` writes it and nothing else
+does. A rejected line stays: it is what keeps the proposal from coming back. The check does not read
+this folder, no round does, and it is in no bundle. The tool refuses to write in a repository that
+GitHub does not call private.
+
+Its `file` also cuts `decision_points.txt` again when the blueprint has a new point. The copy from the
+public bank then leaves that file as it is there.
 
 ## The check
 

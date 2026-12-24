@@ -5,3 +5,4 @@ readings/**/*.jsonl merge=bank
 empty/**/*.jsonl merge=bank
 quarantine/** merge=bank
 candidates/*.jsonl merge=bank
+proposals/*.jsonl merge=bank

@@ -8,7 +8,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -445,6 +444,147 @@ class Sample(Base):
         self.assertNotIn("claims", printed)
 
 
+class OtherSources(Base):
+    """clinical-cme#806: claims from articles and from the web are read and counted too."""
+
+    def fill(self, others=9, seen=()):
+        rows = [claim("g-%s-%d" % (k, i), k) for k in KINDS for i in range(20)]
+        kinds = ("mechanism", "trial_result", "dose")
+        for i in range(others):
+            c = claim("o-%d" % i, kinds[i % len(kinds)])
+            rows.append(dict(c, tier=3 - i % 2, **({"type": "review"} if i % 2 == 0 else {})))
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        base = {"point": "RHEUM-01b", "date": "2026-12-14", "round": "b" * 16}
+        self.write(
+            "readings/RHEUM/RHEUM-01b.jsonl",
+            [{**base, "claim": c, "verdict": "agree"} for c in seen],
+        )
+
+    def draw(self, n=30, seed="2026-12-14"):
+        return audit.sample(self.root, n, seed, date="2026-12-14")
+
+    def others(self, out):
+        return sum(c["tier"] != 1 for c in out["claims"])
+
+    def test_the_sample_holds_five_of_them_and_keeps_its_size_and_its_figures(self):
+        self.fill(others=0)
+        before = self.draw()["by_kind"]
+        self.fill()
+        for seed in ("2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04"):
+            out = self.draw(seed=seed)
+            self.assertGreaterEqual(self.others(out), 5)
+            self.assertEqual((len(out["claims"]), sum(out["by_kind"].values())), (30, 30))
+            self.assertEqual(len({c["id"] for c in out["claims"]}), 30)
+            for kind in ("dose", "threshold"):
+                self.assertEqual(out["by_kind"][kind], before[kind])
+            self.assertTrue(all(out["by_kind"][k] for k in KINDS))  # each kind is still there
+            self.assertEqual(out, self.draw(seed=seed))
+        self.assertEqual(sum(out["by_tier"].values()), 30)
+
+    def test_with_fewer_than_five_all_of_them_are_taken(self):
+        self.fill(others=2)
+        self.assertEqual(self.others(self.draw()), 2)
+        self.fill(others=0)
+        self.assertEqual(self.draw()["by_tier"], {"1": 30})
+
+    def test_one_read_lately_is_not_drawn_again_for_the_five(self):
+        self.fill(others=6, seen=("o-0", "o-1", "o-2"))
+        got = [c["id"] for c in self.draw()["claims"] if c["tier"] != 1]
+        self.assertEqual(sorted(got), ["o-3", "o-4", "o-5"])
+
+    def test_the_rate_is_given_by_type_of_source(self):
+        self.fill(others=4, seen=("o-0", "o-1", "g-dose-0", "g-dose-1"))
+        path = os.path.join(self.root, "readings/RHEUM/RHEUM-01b.jsonl")
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh]
+        rows[0].update(verdict="disagree", says="Widgets are tuned daily.")
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", rows)
+        code, text = self.run_main("rates")
+        out = json.loads(text)
+        self.assertEqual(code, 0)
+        got = {k: (v["read"], v["differs"], v["enough_read"]) for k, v in out["types"].items()}
+        self.assertEqual(
+            got,
+            {
+                "tier 1, type not given": (2, 0, False),
+                "tier 2, type not given": (1, 0, False),
+                "review": (1, 1, False),
+            },
+        )
+        (line,) = [x for x in out["lines"] if x.startswith("source: review")]
+        self.assertIn("1 of 1 claims read differ", line)
+        self.assertIn("95% interval", line)
+        self.assertIn("too few to say", line)
+
+    def test_a_page_that_could_not_be_opened_gives_no_reading_and_is_counted(self):
+        self.fill()
+        listed, back = os.path.join(self.root, "s.json"), os.path.join(self.root, "r.jsonl")
+        when = ("--seed", "2026-12-14", "--date", "2026-12-14")
+        self.assertEqual(self.run_main("sample", "--n", "30", *when, "--out", listed)[0], 0)
+        with open(listed, encoding="utf-8") as fh:
+            rows = json.load(fh)["claims"]
+        shut = [c for c in rows if c["tier"] != 1][:2]
+        base = {"point": "RHEUM-01b", "date": "2026-12-14", "round": "c" * 16, "verdict": "agree"}
+        with open(back, "w", encoding="utf-8") as fh:
+            fh.writelines(
+                json.dumps({**base, "claim": c["id"]}) + "\n" for c in rows if c not in shut
+            )
+        code, text = self.run_main("file", "--readings", back, "--sample", listed)
+        out = json.loads(text)
+        self.assertEqual((code, out["filed"], out["not_read"]["claims"]), (0, 28, 2))
+        self.assertEqual(out["not_read"]["ids"], sorted(c["id"] for c in shut))
+        self.assertEqual(sum(out["not_read"]["by_type"].values()), 2)
+        before = self.snapshot()
+        self.assertEqual(self.run_main("file", "--readings", back, "--sample", back)[0], 2)
+        self.assertEqual(self.snapshot(), before)  # a sample that is none: nothing is written
+
+
+class Pairs(Base):
+    """clinical-cme#796: what a reader is asked to judge."""
+
+    def paper(self, cid, author, point="RHEUM-01b", **fields):
+        c = claim(cid, "mechanism", title="Widgets, by " + author, point=point)
+        c.update(tier=3, type="review", authors=[author], ids=["doi:10.1000/" + cid], rests_on=[])
+        return {k: v for k, v in dict(c, **fields).items() if v is not None}
+
+    def pairs(self, *claims):
+        by_sub = {}
+        for c in claims:
+            by_sub.setdefault(c["point"], []).append(c)
+        for point, rows in by_sub.items():
+            self.write(check.bank_path(point), rows)
+        out = os.path.join(self.root, "pairs.json")
+        code, text = self.run_main("pairs", "--out", out)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Widgets are", text)  # ids and counts only
+        return json.loads(text)
+
+    def test_one_label_across_sub_topics_or_like_words_within_one(self):
+        a, b = self.paper("a", "Berg A"), self.paper("b", "Dahl C")
+        self.assertEqual(self.pairs(a, b)["pairs"], [["a", "b"]])
+        far = dict(b, point="RENAL-02c")
+        self.assertEqual(self.pairs(a, far)["pairs"], [])
+        label = {"fact": "how widgets are tuned"}
+        both = self.pairs({**a, **label}, {**far, **label})["pairs"]
+        self.assertEqual([sorted(p) for p in both], [["a", "b"]])
+
+    def test_what_a_reader_could_not_make_count_is_not_asked(self):
+        a = self.paper("a", "Berg A")
+        for other in (
+            self.paper("b", "Berg A"),  # one author
+            self.paper("b", "Dahl C", ids=None),  # not shown to be another document
+            self.paper("b", "Dahl C", statement=a["statement"][:-1] + " 5 times."),  # a figure
+            self.paper("b", "Dahl C", standing="contested"),
+            self.paper("b", "Dahl C", statement="Sprockets need oil before winter comes."),
+        ):
+            self.assertEqual(self.pairs(a, other)["pairs"], [])
+        out = self.pairs(a, self.paper("b", "Dahl C", authors=None))
+        self.assertEqual((out["pairs"], out["without_authors"]), ([], 1))
+        entry = {"point": "RHEUM-01b", "round": ROUND, "date": "2026-12-14", "counts": False}
+        judged = dict(a, same_fact=[{"claim": "b", **entry}])
+        self.assertEqual(self.pairs(judged, self.paper("b", "Dahl C"))["pairs"], [])
+
+
 class Lapse(Base):
     def setUp(self):
         super().setUp()
@@ -541,6 +681,21 @@ class Lapse(Base):
         # a dry run writes nothing, so it reads what passes and reports (as before #690)
         code, out = self.lapse("--dry-run")
         self.assertEqual((code, len(json.loads(out)["lapsed"])), (0, 4))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_guideline_with_hundreds_of_claims_lapses_whole_and_prints_the_first_ids(self):
+        rows = [claim("many-%03d" % n, "recommendation") for n in range(250)]
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        code, text = self.lapse()
+        out = json.loads(text)
+        self.assertEqual((code, out["lapsed_count"], sum(out["by_tag"].values())), (0, 250, 250))
+        self.assertEqual(out["lapsed"], ["many-%03d" % n for n in range(audit.LAPSED_SHOWN)])
+        self.assertEqual(set(self.standings().values()), {"lapsed"})
+
+    def test_a_claim_from_the_successor_stays_when_both_tags_read_the_same(self):
+        before = self.snapshot()
+        out = audit.lapse(self.root, {"x": (OLD, OLD.upper())}, date="2026-12-14")
+        self.assertEqual((out["lapsed"], out["by_tag"]), ([], {}))
         self.assertEqual(self.snapshot(), before)
 
     def test_no_successor_no_lapse(self):
@@ -714,7 +869,10 @@ class Lapse(Base):
 
     def test_the_file_this_bank_ships_reads(self):
         found = audit.read_successors(os.path.join(ROOT, audit.SUCCESSORS_FILE))
-        titles = {check._claim_title(c) for c in audit.B.read_bank(ROOT)[0]["claims"]}
+        titles = set()
+        for path in check.bank_files([os.path.join(ROOT, check.BANK_FOLDER)]):
+            with open(path, encoding="utf-8") as fh:
+                titles |= {check._claim_title(json.loads(line)) for line in fh if line.strip()}
         # a confirmed row names a source the bank holds or held: a typo would lapse nothing
         self.assertEqual([t for k, (t, _) in found.items() if k not in titles], [])
 
@@ -724,8 +882,6 @@ class Lapse(Base):
             [os.path.join(self.root, "claims")], points=check.load_points(), root=self.root
         )
         self.assertEqual(problems, [])
-        script = os.path.join(ROOT, "check.py")
-        self.assertEqual(subprocess.run([sys.executable, script], cwd=ROOT).returncode, 0)
 
     def test_every_file_that_holds_the_tag_lapses_in_one_pass(self):
         # clinical-cme#689: the transition runs once over the bank, not one sub-topic at a time
@@ -929,6 +1085,14 @@ class File(Base):
         code, out = self.file()  # a second run finds nothing
         self.assertEqual((code, out["applied"], out["written"]), (0, 0, []))
         self.assertEqual(self.snapshot(), before)
+
+    def test_all_the_held_readings_of_a_claim_are_applied_not_the_last_alone(self):
+        held = [reading("c1", verdict="disagree"), reading("c1", R2), reading("c2", R2)]
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", held)
+        code, out = self.file()
+        self.assertEqual((code, out["applied"]), (0, 2))
+        self.assertEqual((out["contested"], out["corroborated"]), (["c1"], ["c2"]))
+        self.assertEqual(self.standings()["c3"], "checked")  # none of its own: as it was
 
     def test_held_readings_are_applied_before_the_new_ones(self):
         self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c1")])

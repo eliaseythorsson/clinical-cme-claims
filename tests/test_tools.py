@@ -6,6 +6,7 @@ reading dropped, the guards (shape, 1 MB, 300 a day, the resolved-address check)
 known fields), and the weekly demote. Run: python3 -m unittest discover -s tests"""
 
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -19,7 +20,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-import bank as B  # noqa: E402 -- tools/ is on the path above
+import audit  # noqa: E402 -- tools/ is on the path above
+import bank as B  # noqa: E402
 import demote  # noqa: E402
 import merge_inbox  # noqa: E402
 
@@ -114,6 +116,55 @@ class Bank(unittest.TestCase):
 
     def assertClean(self, out):
         self.assertEqual(out["problems"], [])
+
+
+class ReduceOne(Bank):
+    """The reducer run on one claim (B.reduce) gives what it gives on the whole bank, for every
+    action the merge takes; on a bank of 150,000 the whole one took a tenth of a second an entry."""
+
+    def test_it_is_the_reducer_on_the_whole_bank(self):
+        rows = [claim("b%d" % n, fact="tuning") for n in range(5)]
+        rows.append(claim("s", standing="signed", signed="2026-12-01"))
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        bank, _, _ = B.read_bank(self.root)
+        whole = {k: v for k, v in bank.items() if k != "at"}
+        by = {"who": "owner", "at": AT}
+        new = {k: v for k, v in claim("n1").items() if k != "standing"}
+        actions = [
+            {"type": "submit", "who": R1, "claim": new},
+            {"type": "submit", "who": R1, "claim": claim("b1")},  # in the bank already
+            {"type": "submit", "who": R1, "claim": claim("n2", kind="rumour")},
+            {"type": "read", "reading": reading("n1", R2)},
+            {"type": "read", "reading": reading("b1", R2, "disagree")},
+            {"type": "read", "reading": reading("b1", R2)},  # a round reads once
+            {"type": "read", "reading": reading("gone", R2)},
+            dict(by, type="review", id="b2", agree=True, date="2026-12-15"),
+            dict(by, type="review", id="b3", agree=False, date="2026-12-15"),
+            dict(by, type="dispute", id="s"),
+            dict(by, type="edit", id="b4", fields={"locator": "Section 9"}, sign=True),
+            dict(by, type="comment", id="b2", note="See the table."),
+            dict(by, type="comment", id="gone", note="See the table."),
+        ]
+        for action in actions:
+            before = json.dumps(bank["claims"])
+            after = B.reduce(bank, action, clinicians=("owner",), points=check.load_points())
+            self.assertEqual(json.dumps(bank["claims"]), before)  # the bank given is not changed
+            whole = check.claims_reduce(
+                whole, action, clinicians=("owner",), points=check.load_points()
+            )
+            self.assertEqual(after["claims"], whole["claims"], action)
+            self.assertEqual(after["changed"], whole["changed"], action)
+            self.assertEqual(after["log"][0], whole["log"][0], action)
+            bank = after
+
+    def test_a_claim_of_a_submission_taken_back_is_not_found(self):
+        bank, _, _ = B.read_bank(self.root)
+        points = check.load_points()
+        after = B.reduce(bank, {"type": "submit", "who": R1, "claim": claim("n1")}, points=points)
+        self.assertEqual(B.find(after, "n1")["id"], "n1")
+        self.assertIsNone(B.find(bank, "n1"))  # what the merge goes back to
+        again = B.reduce(bank, {"type": "submit", "who": R1, "claim": claim("n2")}, points=points)
+        self.assertEqual((B.find(again, "n1"), B.find(again, "n2")["id"]), (None, "n2"))
 
 
 class WriteBank(Bank):
@@ -319,6 +370,88 @@ class Submissions(Bank):
         )
         self.assertEqual(out["claims"], 0)
         self.assertIn("does not resolve", refusals[0]["reason"])
+
+
+class TwoSources(Bank):
+    """clinical-cme#796: a reader's judgement that two claims of different files state one fact."""
+
+    def setUp(self):
+        super().setUp()
+        self.papers = {}
+        for cid, point, author in (("a1", "RHEUM-01b", "Berg A"), ("a2", "RENAL-02c", "Dahl C")):
+            c = claim(cid, point, tier=3, type="review", kind="mechanism", round=WRITER)
+            c.update(
+                source={"title": "Widgets, by " + author, "body": "A journal", "year": 2029},
+                authors=[author],
+                ids=["doi:10.1000/" + cid],
+                rests_on=[],
+            )
+            self.papers[cid] = check.bank_path(point)
+            self.write(check.bank_path(point), [c])
+
+    def alike(self):
+        out = {}
+        for cid, rel in self.papers.items():
+            (c,) = [c for c in self.lines(rel) if c["id"] == cid]
+            out[cid] = [(e["claim"], e["counts"]) for e in c.get("same_fact") or []]
+        return out
+
+    def readings(self):
+        two = reading("a2", R1, point="RENAL-02c")
+        return [reading("a1", R1), dict(two, same_as="a1@RHEUM-01b")]
+
+    def test_the_merge_keeps_it_on_both_and_takes_it_back_when_one_is_lost(self):
+        out, refusals = self.merge([submission(1, R1, readings=self.readings())])
+        self.assertClean(out)
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.alike(), {"a1": [("a2", True)], "a2": [("a1", True)]})
+        # the owner rejects one: the other's file is written too, though nothing was sent for it
+        out, _ = self.merge(signatures=[signature(1, "a1", "withdraw")])
+        self.assertClean(out)
+        self.assertIn(self.papers["a2"], out["written"])
+        self.assertEqual(self.alike(), {"a1": [("a2", False)], "a2": [("a1", False)]})
+
+    def test_an_edit_of_one_ends_it_on_both(self):
+        self.merge([submission(1, R1, readings=self.readings())])
+        fields = {"statement": "Widgets are tuned twice a week."}
+        out, _ = self.merge(signatures=[signature(1, "a1", "edit", edit=fields)])
+        self.assertClean(out)
+        self.assertEqual(self.alike(), {"a1": [], "a2": []})
+
+    def test_an_edit_made_before_the_reading_and_merged_with_it_ends_it_too(self):
+        # the page dates the edit a day before the readings; both reach the bank in one run
+        rows = self.readings()
+        day = dt.date.fromisoformat(rows[1]["date"]) - dt.timedelta(days=1)
+        fields = {"statement": "Widgets are never tuned."}
+        edit = signature(1, "a1", "edit", edit=fields, at=day.isoformat() + "T10:00:00Z")
+        out, refusals = self.merge([submission(1, R1, readings=rows)], signatures=[edit])
+        self.assertClean(out)
+        self.assertEqual(len(refusals), 1)  # the reading that agreed with the old words
+        self.assertEqual(self.alike(), {"a1": [], "a2": []})
+
+    def test_two_claims_that_give_different_figures_never_count(self):
+        rows = self.lines(self.papers["a2"])
+        self.write(self.papers["a2"], [dict(rows[0], statement="Widgets are tuned 5 times.")])
+        self.merge([submission(1, R1, readings=self.readings())])
+        self.assertEqual(self.alike(), {"a1": [("a2", False)], "a2": [("a1", False)]})
+
+    def test_the_audit_files_it_and_a_lapse_takes_it_back(self):
+        text = "".join(json.dumps(r) + "\n" for r in self.readings())
+        out = audit.file_readings(self.root, text)
+        self.assertEqual((out["filed"], out["refused"], out["problems"]), (2, [], []))
+        self.assertEqual(self.alike(), {"a1": [("a2", True)], "a2": [("a1", True)]})
+        # a judgement made later, on a claim whose standing it does not move, is written too
+        rows = self.lines(self.papers["a2"])
+        self.write(
+            self.papers["a2"], [{k: v for k, v in c.items() if k != "same_fact"} for c in rows]
+        )
+        rows = self.lines(self.papers["a1"])
+        self.write(
+            self.papers["a1"], [{k: v for k, v in c.items() if k != "same_fact"} for c in rows]
+        )
+        again = dict(reading("a2", R2, point="RENAL-02c"), same_as="a1@RHEUM-01b")
+        audit.file_readings(self.root, json.dumps(again))
+        self.assertEqual(self.alike(), {"a1": [("a2", True)], "a2": [("a1", True)]})
 
 
 class Titles(Bank):
