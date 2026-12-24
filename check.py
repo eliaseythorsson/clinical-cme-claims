@@ -15,23 +15,24 @@ Python 3.8+.
                                           write decision_points.txt from a blueprint.json
 
 It refuses a claim without a source or a url; a url (or a full-text url) that is not https or
-names a private, loopback or link-local address; a statement over 500 characters; markup or a
-link in any of a claim's text; text that addresses a model; an unknown decision point: a
-sub-topic the blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not
-have (against decision_points.txt, cut from the default blueprint, so that the check runs
-offline); an anchor over 12 words; a type and a tier that do not fit; in a submission, a standing
-above checked, a signature or an endorsement; in a bank file, a claim of another sub-topic than
-the file's, an id twice (in one file, or in two of the files checked: the tools find a claim by its id alone, clinical-cme#689), a file elsewhere
-than claims/<DOMAIN>/<sub-topic>.jsonl. A reading (readings/<DOMAIN>/<sub-topic>.jsonl, or a
-submission's) must read a claim of the bank's file of its sub-topic, name its round as an
-anonymous hash, not be by the round that wrote the claim, come once a round, and say what it read
-when it disagrees. A submission over 1 MB, or one that takes its submitter past 300 claims and
-readings in a day, is refused whole. An entry of the record of points a passage pass left empty
-(empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have exactly its four fields, a
-numbered decision point of the file's sub-topic once, a date not after today (UTC), tries 1 or
-more, and sources: each tag as plain text with its file's hash (16 hex) or null. The whole
-bank's check (no PATH) also reads successors.json as `tools/audit.py lapse` does. FORMAT.md says
-the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
+names a private, loopback or link-local address; a statement over 500 characters; markup or a link
+in any of a claim's text; text that addresses a model; an unknown decision point: a sub-topic the
+blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not have (against
+decision_points.txt, cut from the default blueprint, so that the check runs offline); an anchor
+over 12 words; a type and a tier that do not fit; in a submission, a standing above checked, a
+signature or an endorsement; in a bank file, a claim of another sub-topic than the file's, an id
+twice (in one file, or in two of the files checked: the tools find a claim by its id alone,
+clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
+(readings/<DOMAIN>/<sub-topic>.jsonl, or a submission's) must read a claim of the bank's file of
+its sub-topic, name its round as an anonymous hash, not be by the round that wrote the claim, come
+once a round, and say what it read when it disagrees. A submission over 1 MB, or one that takes
+its submitter past 300 claims and readings in a day, is refused whole. An entry of the record of
+points a passage pass left empty (empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have
+exactly its four fields, a numbered decision point of the file's sub-topic once, a date not after
+today (UTC), tries 1 or more, and sources: each tag as plain text with its file's hash (16 hex) or
+null. The whole bank's check (no PATH) also reads successors.json as `tools/audit.py lapse` does.
+FORMAT.md says the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage
+error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
 fields" up to "what a round may do" (the format, the entry check, the bank's files, readings, a
