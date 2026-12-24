@@ -211,6 +211,41 @@ class Push(MadeUpBank):
         self.git("one", "config", "--unset", "remote.origin.pushurl")
         self.assertEqual(self.push("one", "--main")[0], 0)
 
+    def test_an_address_git_turns_into_another_is_the_one_asked_about(self):
+        self.put("one/COPIED_FROM.json", "{}\n")
+        self.commit("one")
+        with open(self.at("gitconfig"), "a", encoding="utf-8") as fh:
+            fh.write('[url "git@github.com:widget-owner/widget-open"]\n')
+            fh.write("pushInsteadOf = git@github.com:widget-owner/widget-bank\n")
+        self.put("answers/widget-open", "false\n")
+        code, out, _ = self.push("one", "--main")
+        self.assertEqual(code, 1)
+        self.assertIn("widget-open is public", out["error"])
+
+    def test_a_push_that_landed_though_the_connection_broke_counts_as_pushed(self):
+        self.add("one", claim("w-3"))
+        code, out, err = self.push("one", "--main", SSH_LOST="took")
+        self.assertEqual((code, out.get("record")), (0, self.there()), (out, err))
+
+    def test_when_github_is_gone_after_the_push_the_next_run_goes_on(self):
+        self.add("one", claim("w-3"))
+        code, out, _ = self.push("one", SSH_LOST="all")
+        self.assertEqual(code, 1)
+        self.assertIn("run this again", out["error"])
+        self.assertEqual(self.there("work-one"), self.git("one", "rev-parse", "HEAD"))
+        os.remove(self.at("lost"))
+        self.assertEqual(self.push("one")[0], 0)
+
+    def test_files_that_change_during_the_checks_are_not_pushed(self):
+        before = self.there()
+        writes = PASSES.replace("pass\n", "open(%r, 'w').close()\n" % self.at("one/new.txt"))
+        self.put("one/tests/test_writes.py", writes)
+        self.commit("one")
+        code, out, _ = self.push("one", "--main")
+        self.assertEqual(code, 1)
+        self.assertIn("changed while they were checked", out["error"])
+        self.assertEqual(self.there(), before)
+
 
 class Merge(unittest.TestCase):
     def merge(self, base, ours, theirs, path=CLAIMS):

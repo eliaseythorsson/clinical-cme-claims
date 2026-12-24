@@ -54,6 +54,7 @@ from repo import (  # noqa: E402 -- beside this file
 RUFF = "0.16.9"  # as in .github/workflows/check.yml and clinical-cme
 CME = "https://github.com/eliaseythorsson/clinical-cme"
 # clinical-cme's own tests of what it shares with this bank's tools; they need a bank to run
+LINTED = ["check.py", "tools", "tests"]  # never a file of the owner's own beside the bank
 CME_TESTS = ["tests/test_passage_editions.py", "-k", "banks_lapse or banks_check"]
 
 
@@ -96,7 +97,7 @@ def checks(cme):
     theirs = pytest + ["-q", "-rs", "-p", "no:cacheprovider", "--rootdir", cme]
     theirs += [os.path.join(cme, CME_TESTS[0])] + CME_TESTS[1:]
     return {
-        "lint": _step("lint", [ruff + ["check", "."], ruff + ["format", "--check", "."]]),
+        "lint": _step("lint", [ruff + ["check"] + LINTED, ruff + ["format", "--check"] + LINTED]),
         "check": _step("check", [[sys.executable, "check.py"]]),
         "tests": _step("tests", [unit + ["discover", "-s", "tests"]]),
         "parity": _step(
@@ -163,14 +164,17 @@ def push(target, cme, tries):
         )
         top = git(ROOT, "commit-tree", record["tree"], "-p", record["commit"], "-m", text)
         done = try_git(ROOT, "push", "-q", "origin", "%s:%s" % (top, branch))
-        there = git(ROOT, "ls-remote", "origin", branch).split("\t")[0]
+        seen = try_git(ROOT, "ls-remote", "origin", branch) if done.returncode else None
+        there = seen.stdout.decode().split("\t")[0] if seen else top
         # it counts as pushed when the commit is there, whatever the push said: a connection can
         # break after GitHub took it
         if there == top:
             git(ROOT, "merge", "-q", "--ff-only", top)
             return dict(record, ok=True, pushed=target, record=top, tries=n + 1)
-        if not done.returncode:
-            raise Stop("pushed as %s, and %s has moved on since: look there" % (top, target))
+        if seen.returncode:
+            # the record stays here, so that the next run is built on it if GitHub did take it
+            git(ROOT, "merge", "-q", "--ff-only", top)
+            raise Stop("GitHub cannot be reached, and may have taken the push: run this again")
         if not there or _holds(top, there):  # nobody else's work is in the way
             raise Stop("the push was refused; nothing was changed there. " + said(done))
         if target != "main":
