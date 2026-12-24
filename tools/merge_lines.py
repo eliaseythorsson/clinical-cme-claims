@@ -7,10 +7,10 @@ library only, Python 3.8+.
 
 git merges text by neighbouring lines: two sessions that each add a claim at the end of one file
 conflict, though nothing is in doubt. Here an entry is known by what names it: a claim by its id, a
-reading by its claim and round, a point left empty by its point, any other line by its own text. An
-entry only one side added, changed or took out is taken from that side. An entry both sides changed,
-and not to the same line, is a conflict: it is named, and nothing is written. Every line is kept as
-it stands, byte for byte.
+reading by its claim and round, a point left empty by its point, a proposed point by its id, any
+other line by its own text. An entry only one side added, changed or took out is taken from that
+side. An entry both sides changed, and not to the same line, is a conflict: it is named, and nothing
+is written. Every line is kept as it stands, byte for byte.
 
 Exit 0 when merged, 1 on a conflict (git then keeps the file as conflicted), 2 on a usage error."""
 
@@ -21,6 +21,7 @@ NAMED = {  # folder: the fields that name an entry
     "claims": ("id",),
     "readings": ("claim", "round"),
     "empty": ("point",),
+    "proposals": ("id",),
 }
 
 

@@ -232,6 +232,31 @@ class Copy(MadeUpBank):
         self.assertEqual(self.copy("--compare")[1]["different"], ["check.py"])
         self.refused("its source is here: check.py")
 
+    def test_the_list_of_points_cut_there_stays_and_is_no_difference(self):
+        self.first()
+        mine = self.read("private/decision_points.txt") + "# cut again\n"
+        self.put("private/decision_points.txt", mine)
+        self.put("private/proposals/points.jsonl", '{"id": "pp-1"}\n')
+        self.commit("private")
+        self.git("private", "push", "-q", "origin", "main")
+        self.change("public", CLAIMS, [CORROBORATED, SIGNED, claim("w-3")])
+        code, out, err = self.copy()
+        self.assertEqual((code, out["differences"], out["changed_there"]), (0, 0, 1), (out, err))
+        self.assertEqual(self.read("private/decision_points.txt"), mine)
+        self.assertEqual(self.read("private/proposals/points.jsonl"), '{"id": "pp-1"}\n')
+
+    def test_a_list_of_points_that_lost_some_there_is_a_difference(self):
+        self.first()
+        rows = self.read("private/decision_points.txt").splitlines(True)
+        at = max(n for n, x in enumerate(rows) if not x.startswith("#") and int(x.split()[1]) > 1)
+        lower = rows[:at] + ["%s 1\n" % rows[at].split()[0]] + rows[at + 1 :]
+        for name, text in (("emptied", ""), ("cut", "".join(rows[:60])), ("one", "".join(lower))):
+            self.put("private/decision_points.txt", text)
+            self.commit("private", name)
+            out = self.copy("--compare")[1]
+            self.assertEqual((out["differences"], out["changed_there"]), (1, 0), name)
+            self.assertEqual(out["different"], ["decision_points.txt"], name)
+
     def test_changes_that_are_not_committed_there_are_not_mixed_in(self):
         self.put("private/README.md", "Half a copy.\n")
         code, out, _ = self.copy("--replace", "README.md")
