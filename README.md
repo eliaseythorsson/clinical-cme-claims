@@ -13,6 +13,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   library only); `python3 check.py`
 - `decision_points.txt`: the sub-topics the check knows, each with its number of decision
   points, cut from clinical-cme's default blueprint
+- `tools/build_bundle.py`: every claim and reading in one compressed file, which the workflow
+  `bundle` publishes to the branch `bundle` each time `main` changes and a round fetches to
+  search the whole bank (clinical-cme#801; FORMAT.md, "The bundle")
 - `tools/`: the owner's nightly merge of the claims inbox (`merge_inbox.py`) and weekly demote
   (`demote.py`), with the scheduled tasks' prompts (`nightly_prompt.md`, `weekly_prompt.md`)
 - `tools/quarantine.py` and `quarantine/`: a bank line the check refuses is set aside, word for

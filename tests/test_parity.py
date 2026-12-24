@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
 """check.py's rules are a copy of the engine module that is their source of truth,
 cme_engine/claims_format.py in eliaseythorsson/clinical-cme; decision_points.txt is cut from its
-default blueprint. Set CLINICAL_CME to a checkout of clinical-cme to compare them (the workflow
-does); without it, or before the module is in that checkout, these tests are skipped."""
+default blueprint. Set CLINICAL_CME to a checkout of
+clinical-cme to compare them (the workflow does); without it, or before the module is in that
+checkout, these tests are skipped."""
 
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,6 +50,38 @@ class Parity(unittest.TestCase):
             check.bank_points(blueprint),
             "refresh decision_points.txt: python3 check.py --cut-points ... --commit ...",
         )
+
+
+BUNDLE = os.path.join(SKILL, "scripts", "cme_engine", "claims_bundle.py")
+
+
+@unittest.skipUnless(CHECKOUT and os.path.exists(BUNDLE), "CLINICAL_CME reads no bundle yet")
+class BundleParity(unittest.TestCase):
+    """The bundle tools/build_bundle.py writes is the one the engine's reader takes (#801)."""
+
+    def test_the_engine_reads_the_banks_own_bundle(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import build_bundle
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "claims.jsonl.gz")
+            data, header = build_bundle.build(commit="0" * 40, date="2026-12-23")
+            with open(path, "wb") as fh:
+                fh.write(data)
+            code = (
+                "import json, sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from cme_engine.claims_bundle import read_claims_bundle\n"
+                "head, claims, readings = read_claims_bundle(sys.argv[2])\n"
+                "print(json.dumps([head, len(claims), len(readings)]))\n"
+            )
+            run = subprocess.run(
+                [sys.executable, "-c", code, os.path.join(SKILL, "scripts"), path],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), [header, header["claims"], header["readings"]])
 
 
 EDITIONS = os.path.join(CHECKOUT, "passage_editions.py")
