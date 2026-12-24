@@ -117,31 +117,52 @@ def find(bank, cid, point=None):
     return c if same else None
 
 
+def _pair_ids(reading, claim):
+    """The other claims that an action on `claim` may change too (clinical-cme#796): the one that a
+    reading judges to state the same fact, and those already so judged, which an edit takes off."""
+    named = (check.claim_same_as((reading or {}).get("same_as")) or (None,))[0]
+    held = [e["claim"] for e in (claim or {}).get("same_fact") or []]
+    return [x for x in dict.fromkeys([named] + held) if x]
+
+
 def reduce(bank, action, **rules):
     """check.claims_reduce for an action on one claim (submit, read, review, dispute, edit,
-    comment), run on that claim alone: the bank may hold 150,000, and the reducer walks and copies
-    every claim it is given. `bank` is not changed; the same answer as on the whole bank, since
-    none of these actions looks at another claim."""
+    comment), run on that claim alone and the claims paired with it (_pair_ids): the bank may hold
+    150,000, and the reducer walks and copies every claim it is given. `bank` is not changed; the
+    same answer as on the whole bank, since none of these actions looks at any other claim.
+    (What each pair counts for is worked out over the whole bank in write_bank.)"""
     named = action.get("claim") if action["type"] == "submit" else action.get("reading")
     cid = (named or action).get("claim" if action["type"] == "read" else "id")
     n = _place(bank, cid)
-    alone = {**bank, "claims": [] if n is None else [bank["claims"][n]], "log": []}
+    own = None if n is None else bank["claims"][n]
+    reading = action.get("reading") if action["type"] == "read" else None
+    places = [n] + [_place(bank, x) for x in _pair_ids(reading, own) if x != cid]
+    places = [x for x in dict.fromkeys(places) if x is not None]
+    alone = {**bank, "claims": [bank["claims"][x] for x in places], "log": []}
     done = check.claims_reduce(alone, action, **rules)
     claims = bank["claims"]
     if done["changed"]:
         claims = list(claims)
-        if n is None:
-            bank.get("at", {})[cid] = len(claims)
-            claims.append(done["claims"][0])
-        else:
-            claims[n] = done["claims"][0]
+        for x, c in zip(places, done["claims"]):
+            claims[x] = c
+        for c in done["claims"][len(places) :]:
+            bank.get("at", {})[c["id"]] = len(claims)
+            claims.append(c)
     return {**done, "claims": claims}
 
 
 def write_bank(bank, order, subtopics, new_readings=(), root=ROOT, gone=()):
     """Write the claims files of `subtopics` from `bank` (the file's claims in their order, new
     ones after them) and append `new_readings` to their readings files, each first without the
-    readings of `gone`. Returns the paths written, relative to `root`."""
+    readings of `gone`. Returns the paths written, relative to `root`. The claims that state the
+    same fact are worked out again first (check.claims_same_fact, clinical-cme#796), over the whole
+    bank, and the files of those that changed are written too: one of the two may lie in a file
+    that the run did not touch."""
+    bank, alike = check.claims_same_fact(bank)
+    alike = set(alike) | set(bank.get("alike") or ())
+    subtopics = set(subtopics) | {
+        check.claim_subtopic(str(c.get("point"))) for c in bank["claims"] if c["id"] in alike
+    }
     written = []
     by_sub = {}
     for c in bank["claims"]:

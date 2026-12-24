@@ -49,7 +49,7 @@ merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
 | `kind` | `recommendation`, `dose`, `threshold`, `test_accuracy`, `trial_result`, `mechanism` or `epidemiology` |
 | `tier` | `1` guideline or product text; `2` trial or systematic review; `3` review, open textbook, society page |
 | `source` | `{"title", "body", "year"}`: the source's title, who published it, and its year (an integer, or `null` when the page gives none) |
-| `url` | The page it was read on: an https address, never a private, loopback or link-local one |
+| `url` | The page it was read on: an https address, never a private, loopback or link-local one. A submission's holds no quote, backtick or `$(` either (`%27` for a quote), nor does its `fulltext_url`: an audit hands it to a reader in the shell |
 | `locator` | Where on the page: a section, table or paragraph |
 | `anchor` | At most 12 words from the page, to find the place. A claim from the library (`origin` `library`) may leave it out |
 | `standing` | How far it has been read against its source (below) |
@@ -59,16 +59,20 @@ merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
 | `fulltext_url` | Optional: an open full-text copy of the source, under the same rules as `url` |
 | `round` | Optional: the round that wrote it, as an anonymous hash (16 to 64 lowercase hex digits) of the learner's store and round id, never a name; a reading from that round does not count |
 | `type` | Optional: the kind of document it comes from, which must fit the tier: `guideline` or `product text` (1), `trial` or `systematic review` (2), `review` or `teaching` (3) |
-| `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or a guideline's tag; empty when the source cites none, left out when that is not known |
+| `rests_on` | Optional: a list (at most 30) of the studies or guidelines the statement itself cites, each as `doi:10...`, `pmid:<number>` or, with neither, a guideline's tag (which cannot be compared, so the claim then corroborates no other); empty when the source cites none, left out when that is not known |
+| `authors` | Optional: every author of the document (at most 200), each as `Surname AB` (another form cannot be compared); a body only when no person is named; left out when the page does not say, never `et al.` |
+| `ids` | Optional: the document's own `doi:10...` and `pmid:<number>`, one of each at most |
+| `same_fact` | Optional, the bank's own: the claims that a reader judged to state the same fact, each `{"claim", "point", "round", "date", "counts"}`: the other claim, the reading that judged it, and whether the two corroborated each other when both were last looked at (a note: `claim_uses` works it out from the two claims); never in a submission |
 | `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
 | `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit, or a correction against the page (below), replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
 | `subjects` | Optional: what the claim is about, one to six labels of the subject list, none twice, by which a search over the whole bank finds it (clinical-cme#802); a label not on the list is refused in a bank file, and taken off a submitted claim. A claim without it reads as before. Labels change no statement, standing, signature or id |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
-A claim without `type`, `rests_on` and `endorsed` is valid and reads as before; it never counts as
-endorsed, nor as independent of another (clinical-cme#794). An engine from before these fields refuses
-a bank file that holds one of them, and says how to go on without that sub-topic's claims.
+A claim without `type`, `rests_on`, `authors`, `ids`, `same_fact` and `endorsed` is valid and reads as before; it never counts as
+endorsed, nor as independent of another (clinical-cme#794, #796). The engine
+cuts a bank's claim to the fields it knows, so an older one reads the claim without them; a submission with an
+unknown field is refused, so the tools must know these before a round sends them.
 
 No other field is allowed: nothing about a learner goes into the bank.
 
@@ -114,10 +118,23 @@ readings outnumber those that agree (a reading dated on the signature's day coun
 only readings after the latest signature count); until it is signed again it may do only what a corroborated
 claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
-independent source before it is taught; a tier 3 claim carries a key only with that second source
-and a signature. A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
+independent source before it is taught, and a tier 3 claim carries a key only with one ("Two
+sources", below). A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
 round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
+
+## Two sources
+
+Two claims corroborate each other when a reader judged that they state the same fact, both are
+`corroborated` or `signed` with no open dispute, their figures are the same (`claim_figures_agree`), and
+their documents are shown to be independent (`claim_not_independent`): both give `authors`, `rests_on` and an
+id of one kind, and it is another document, with no author in common, neither resting on the other and no
+study or guideline in common. What is missing on either side, or cannot be compared (a body, a name in
+another form, a tag, a DOI against a PubMed id), is not shown, and the two count as one source. A claim that is
+not at hand corroborates nothing. The tools write `counts` again over the whole bank each time they write it. A
+physician's edit of either claim takes the judgement off both, whatever day it is dated. A shared `fact`
+label settles nothing. It is no reading of a dose, threshold or figure, and a contested claim stays
+contested (clinical-cme#796, ADR 0033).
 
 ## Readings
 
@@ -131,6 +148,7 @@ line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
 | `round` | The round that read it, as an anonymous hash (16 to 64 lowercase hex digits), never a name |
 | `date` | The date it was read, `YYYY-MM-DD` |
 | `verdict` | `agree` or `disagree` |
+| `same_as` | Optional, only when it agrees: another claim of the bank, `<id>@<point>`, that the reader judged to state the same fact |
 | `says` | Only when it disagrees, and then required: what it read there, in its own words, plain text, at most 500 characters |
 
 A round reads a claim once, and the round that wrote a claim (its `round`) does not read it.
