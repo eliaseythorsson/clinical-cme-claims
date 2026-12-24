@@ -46,11 +46,12 @@ def clean(root):
 
 
 def origins(root):
-    """The owner/name of every address `origin` is fetched from or pushed to. Stop when it has
+    """The owner/name of every address `origin` is fetched from or pushed to, as git itself will
+    use them (a setting such as `pushInsteadOf` can turn one into another). Stop when there is
     none, or one that is not on GitHub: nobody could then say whether it is private."""
     urls = []
-    for key in ("remote.origin.url", "remote.origin.pushurl"):
-        urls += try_git(root, "config", "--get-all", key).stdout.decode().split()
+    for argv in (["--all"], ["--push", "--all"]):
+        urls += try_git(root, "remote", "get-url", *(argv + ["origin"])).stdout.decode().split()
     names = [_GITHUB.match(u) for u in urls]
     if not names or not all(names):
         raise Stop("origin is no repository on GitHub, so GitHub cannot say that it is private")

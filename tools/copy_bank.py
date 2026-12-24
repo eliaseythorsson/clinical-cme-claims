@@ -17,8 +17,9 @@ read into, changed or taken out. The tools have one source, this repository: one
 refusal.
 
 It refuses, and writes nothing, when GitHub does not say that DIR's repository is private; when this
-clone is not at the public bank's newest main; when DIR has changes that are not committed; when a
-file of another kind stands in the way (--replace PATH names one that may go); when both banks
+clone is not at the public bank's newest main, or DIR not at the private one's (a copy there that has
+not landed yet is made anew, not added to); when DIR has changes that are not committed; when a file
+of another kind stands in the way (--replace PATH names one that may go); when both banks
 changed one entry; and when the bank that would come out does not pass check.py. It commits and
 pushes nothing: look at the result, commit it, and push with DIR's own tools/bank_push.py.
 
@@ -86,12 +87,12 @@ def as_private(files):
     return out
 
 
-def newest_main(root):
-    """This clone's commit; Stop when it is not the newest of the public bank's main."""
+def newest_main(root, whose):
+    """The commit a clone stands at; Stop when it is not the newest of its bank's main."""
     git(root, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
     head = git(root, "rev-parse", "HEAD")
     if head != git(root, "rev-parse", "refs/remotes/origin/main"):
-        raise Stop("this clone is not at the newest main of the public bank: bring it there first")
+        raise Stop("%s is not at the newest main of its repository: bring it there first" % whose)
     return head
 
 
@@ -263,7 +264,9 @@ def main(argv=None):
                 "there are changes there that are not committed. Commit them; or, when a copy was "
                 "cut short, put them aside with `git stash -u` there, and run this again"
             )
-        commit = newest_main(ROOT)
+        commit = newest_main(ROOT, "this clone")
+        if not args.compare:
+            newest_main(folder, "--to")
         here = as_private(archive(ROOT, commit))
         before, base = copied_before(folder, ROOT)
         there = archive(folder, "HEAD")

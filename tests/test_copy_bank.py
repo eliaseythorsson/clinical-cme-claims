@@ -64,13 +64,13 @@ class Copy(MadeUpBank):
         code, out, err = self.copy("--replace", "README.md")
         self.assertEqual((code, out["ok"]), (0, True), (out, err))
         self.commit("private", "The copy")
+        self.git("private", "push", "-q", "origin", "main")
         return out
 
     def change(self, folder, rel, entries):
         self.put(folder + "/" + rel, lines(entries))
         commit = self.commit(folder)
-        if folder == "public":
-            self.git(folder, "push", "-q", "origin", "main")
+        self.git(folder, "push", "-q", "origin", "main")
         return commit
 
     def refused(self, says, *argv):
@@ -162,6 +162,12 @@ class Copy(MadeUpBank):
         self.git("public", "reset", "-q", "--hard", "HEAD~1")
         self.refused("newest main", "--replace", "README.md")
 
+    def test_a_private_clone_on_another_branch_or_behind_is_refused(self):
+        self.git("private", "checkout", "-q", "-b", "other")
+        self.put("private/notes.txt", "Mine.\n")
+        self.commit("private")
+        self.refused("--to is not at the newest main", "--replace", "README.md")
+
     def test_run_again_it_brings_what_changed_and_keeps_what_was_added_there(self):
         self.first()
         mine = claim("p-1", "A widget kept to itself.")
@@ -222,6 +228,7 @@ class Copy(MadeUpBank):
         self.first()
         self.put("private/check.py", self.read("private/check.py") + "# mine\n")
         self.commit("private")
+        self.git("private", "push", "-q", "origin", "main")
         self.assertEqual(self.copy("--compare")[1]["different"], ["check.py"])
         self.refused("its source is here: check.py")
 

@@ -438,7 +438,7 @@ workflow (`safety.yml`) runs the same command with `--check` once a week, on Pyt
 ## The copy into a private bank
 
 This bank is moving into its owner's private repository (clinical-cme#821, #836). In a clone of this
-repository at its newest `main`, with a clone of the private one beside it:
+repository at its newest `main`, with a clone of the private one at its newest `main` beside it (a new branch made there is fine):
 
     python3 tools/copy_bank.py --to DIR [--replace PATH]    copy, or bring what changed since
     python3 tools/copy_bank.py --to DIR --compare           count both, name every difference

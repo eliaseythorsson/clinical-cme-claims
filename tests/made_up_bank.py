@@ -22,6 +22,20 @@ GH = '#!/bin/sh\nf="$ANSWERS/$(basename "$2")"\n[ -f "$f" ] || exit 1\ncat "$f"\
 RUFF = (
     '#!/bin/sh\n[ "$1" = --version ] && { echo "ruff 0.16.9"; exit 0; }\nexit "${RUFF_EXIT:-0}"\n'
 )
+# the made-up GitHub, reached as git reaches the real one over ssh: the last argument is the command
+# to run there. SSH_LOST=took: the connection ends in an error after the command did its work;
+# SSH_LOST=all: also for whatever comes after it
+SSH = """#!/bin/sh
+for a; do :; done
+[ -f "$ANSWERS/../lost" ] && exit 1
+cd "$ANSWERS/.." && sh -c "$(echo "$a" | sed "s#'widget-owner/#'#")"
+code=$?
+case "$a$SSH_LOST" in
+  git-receive-pack*took) exit 1;;
+  git-receive-pack*all) touch lost; exit 1;;
+esac
+exit $code
+"""
 PYTEST = "import os, sys\nprint(os.environ.get('PYTEST_SAYS', '9 passed'))\n"
 
 
@@ -63,7 +77,7 @@ class MadeUpBank(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
-        for name, text in (("gh", GH), ("ruff", RUFF)):
+        for name, text in (("gh", GH), ("ruff", RUFF), ("ssh", SSH)):
             self.put("bin/" + name, text)
             os.chmod(self.at("bin/" + name), 0o755)
         self.put("lib/pytest.py", PYTEST)
@@ -76,6 +90,8 @@ class MadeUpBank(unittest.TestCase):
             ANSWERS=self.at("answers"),
             GIT_CONFIG_GLOBAL=self.at("gitconfig"),
             GIT_CONFIG_NOSYSTEM="1",
+            GIT_SSH=self.at("bin/ssh"),
+            GIT_SSH_VARIANT="ssh",
         )
         self.put("gitconfig", "[user]\nname = Widget\nemail = widget@example.org\n")
         self.put("cme/" + CME_TESTS, "")
@@ -115,9 +131,7 @@ class MadeUpBank(unittest.TestCase):
         its GitHub address, of which `gh` says whether it is private (None: `gh` fails)."""
         self.git(".", "init", "-q", "--bare", self.at(name + ".git"))
         self.git(name + ".git", "symbolic-ref", "HEAD", "refs/heads/main")
-        address = "https://github.com/%s/%s" % (OWNER, name)
-        with open(self.at("gitconfig"), "a", encoding="utf-8") as fh:
-            fh.write('[url "%s"]\ninsteadOf = %s\n' % (self.at(name + ".git"), address))
+        address = "git@github.com:%s/%s.git" % (OWNER, name)
         if private is not None:
             self.put("answers/" + name, "true\n" if private else "false\n")
         self.git(folder, "remote", "add", "origin", address)
