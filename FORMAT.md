@@ -410,3 +410,27 @@ submitter a day. In `empty/` it refuses an entry without exactly its four fields
 is not a numbered decision point of the file's sub-topic or comes twice, a date that is not
 YYYY-MM-DD or is after today (UTC: it would hold the point with nothing to stop it), `tries` under 1, and a source that is not plain text or whose hash is not 16 hex
 digits or null. Over the whole bank it also reads `successors.json` as `tools/audit.py lapse` does. The workflow runs it, with its tests, on every pull request.
+
+## Checked in the session
+
+In a private bank GitHub runs no check on a change: a private repository's Actions draw on a
+monthly allowance (clinical-cme#835, ADR 0049 there). The session that writes runs them itself, and
+one command checks and pushes:
+
+    python3 tools/bank_push.py            check what is committed here, push this branch
+    python3 tools/bank_push.py --main     check it, make it the bank's `main`
+    python3 tools/bank_push.py --check    check it, push nothing
+
+It runs ruff, `check.py`, the bank's tests and the parity with clinical-cme, and pushes nothing when
+one fails or cannot run. What ran is recorded in one commit on top that changes no file; its line
+`Bank-checked: {...}` names the commit and the tree that were checked. A pull request there is
+merged by running `--main` on its branch: GitHub then shows it as merged. The merge button would
+take in a combination nobody checked.
+
+Two sessions may write at once. `main` is never forced: the second push is refused, the command
+brings the first one's work in and checks both together. It joins the files entry by entry
+(`tools/merge_lines.py`, `.gitattributes`): a claim by its id, a reading by its claim and round. A
+claim that both changed stops it, with nothing pushed: do the change again on the new `main`.
+
+`private_bank/` holds what a private bank has in place of this repository's own files. Its one
+workflow (`safety.yml`) runs the same command with `--check` once a week, on Python 3.8.

@@ -1,0 +1,26 @@
+# The private bank's only workflow (clinical-cme#835, ADR 0049 there). Every change is checked in
+# the session that writes it (tools/bank_push.py); this looks at main once a week, on the oldest
+# Python the tools promise, in case something reached it another way. Never start it on a push or a
+# pull request: a private repository's minutes come out of a monthly allowance. One job, about one
+# minute, at most five: 4 to 5 minutes a month as expected, 25 at the very most.
+name: safety
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      # beside the bank, not in it: the command refuses a clone with files that are not committed
+      - run: git clone -q --depth 1 https://github.com/eliaseythorsson/clinical-cme "$RUNNER_TEMP/clinical-cme"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: "3.8"
+          enable-cache: false
+      - run: uv run --no-project --with pytest python tools/bank_push.py --check --cme "$RUNNER_TEMP/clinical-cme"
