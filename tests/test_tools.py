@@ -6,6 +6,7 @@ reading dropped, the guards (shape, 1 MB, 300 a day, the resolved-address check)
 known fields), and the weekly demote. Run: python3 -m unittest discover -s tests"""
 
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -367,6 +368,23 @@ class TwoSources(Bank):
         out, _ = self.merge(signatures=[signature(1, "a1", "edit", edit=fields)])
         self.assertClean(out)
         self.assertEqual(self.alike(), {"a1": [], "a2": []})
+
+    def test_an_edit_made_before_the_reading_and_merged_with_it_ends_it_too(self):
+        # the page dates the edit a day before the readings; both reach the bank in one run
+        rows = self.readings()
+        day = dt.date.fromisoformat(rows[1]["date"]) - dt.timedelta(days=1)
+        fields = {"statement": "Widgets are never tuned."}
+        edit = signature(1, "a1", "edit", edit=fields, at=day.isoformat() + "T10:00:00Z")
+        out, refusals = self.merge([submission(1, R1, readings=rows)], signatures=[edit])
+        self.assertClean(out)
+        self.assertEqual(len(refusals), 1)  # the reading that agreed with the old words
+        self.assertEqual(self.alike(), {"a1": [], "a2": []})
+
+    def test_two_claims_that_give_different_figures_never_count(self):
+        rows = self.lines(self.papers["a2"])
+        self.write(self.papers["a2"], [dict(rows[0], statement="Widgets are tuned 5 times.")])
+        self.merge([submission(1, R1, readings=self.readings())])
+        self.assertEqual(self.alike(), {"a1": [("a2", False)], "a2": [("a1", False)]})
 
     def test_the_audit_files_it_and_a_lapse_takes_it_back(self):
         text = "".join(json.dumps(r) + "\n" for r in self.readings())

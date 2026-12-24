@@ -769,6 +769,8 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None, sample
         if not counted:
             refused.append({"line": n, "claim": cid, "point": reading["point"], "why": [text]})
             continue
+        if reading.get("same_as"):  # the other claim may lie in another sub-topic's file
+            bank = check.claims_judged(bank, reading)
         new.append(json.loads(check.claim_reading_line(reading)))
         now = B.find(bank, cid, reading["point"])
         if any(now.get(k) != record.get(k) for k in ("standing", "same_fact")):
