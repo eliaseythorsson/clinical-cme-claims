@@ -3,3 +3,6 @@
 {"claim": "pas-ccca33b0fc03b1f2", "point": "CARD-12c#1", "round": "c3d9d1375aa1e039", "date": "2026-12-15", "verdict": "agree"}
 {"claim": "lib-3-9cc0b165a376d734", "point": "CARD-12c#3", "round": "3e6e4d69875c1a7a", "date": "2026-12-20", "verdict": "agree"}
 {"claim": "lib-2-fece44fdcfe093ea", "point": "CARD-12c#2", "round": "7b0c4171a350bb30", "date": "2026-12-24", "verdict": "agree"}
+{"claim": "pas-bca5607dbb49ca96", "point": "CARD-12c#2", "round": "b5bf786ef42fd6ea", "date": "2026-12-24", "verdict": "agree"}
+{"claim": "pas-ee5e2a147f6afddc", "point": "CARD-12c#3", "round": "b5bf786ef42fd6ea", "date": "2026-12-24", "verdict": "agree"}
+{"claim": "lib-4-d4e68c9cf928bfac", "point": "CARD-12c#4", "round": "b5bf786ef42fd6ea", "date": "2026-12-24", "verdict": "agree"}
