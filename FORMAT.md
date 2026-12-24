@@ -119,7 +119,7 @@ only readings after the latest signature count); until it is signed again it may
 claim may. What a round may do with a claim at each standing (teach, rest a key on it, put it on a
 card) is decided by `claim_uses` in the engine module: a tier 3 dose or threshold needs a second
 independent source before it is taught, and a tier 3 claim carries a key only with one ("Two
-sources", below). A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
+sources", below), or, `endorsed`, once it is corroborated or signed (clinical-cme#795). A round reads a bank claim again by chance (`claim_reread`, seeded by claim and
 round): checked 15%, corroborated once 10%, corroborated twice or more or signed 2.5%, contested
 100% (ADR 0033 in clinical-cme).
 
@@ -366,20 +366,31 @@ The weekly task checks a sample of the bank against its sources and lapses what 
 replaced (`tools/audit.py`; it prints ids and counts only):
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8] [--date YYYY-MM-DD]
-    python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py file [--readings FILE] [--sample FILE] [--dry-run]
+    python3 tools/audit.py pairs --out FILE [--n 5]
     python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws claims at random, in proportion to each `kind` (at least one of each kind present),
 the same for the same bank, seed and date. It leaves out claims that are `withdrawn` or `lapsed`
-and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `pool`,
+and claims with a reading dated in the last 8 weeks. It prints `sampled`, `by_kind`, `by_tier`, `pool`,
 `excluded_recent` and `ids`; FILE is a JSON object with those keys and `claims`, a list of `id`,
-`point`, `kind`, `source`, `url` and `locator`, nothing else, for a reader to check. The readings that come back
+`point`, `kind`, `tier`, `source`, `url`, `fulltext_url` and `locator`, nothing else, for a reader to
+check: in the library's text where it holds the document, otherwise on the claim's own page, opened with
+the shell reader. The readings that come back
 are written as ordinary readings, one a line, into a file of their own.
 
 Until 72 claims of a kind have been read, a **dose** and a **threshold** each get two fifths of the
 sample (20 of 50 each; the size stays `--n`, and every other kind keeps at least one), so that their
 own error rate becomes known (clinical-cme#756); then each goes back to its share of the pool.
+
+At least five of the sample are of **tier 2 or 3** while the pool has as many (clinical-cme#806). Each
+takes the place of a tier 1 claim of its kind, so the size and the share of doses and thresholds stay.
+
+`pairs` lists claims that may state the same fact from two independent sources and that nobody has judged
+("Two sources", above). It judges nothing: a reader who agrees with the first against its page, and finds
+that the other states the same fact, writes `same_as` in that reading. Only claims that name their
+authors, an id of their own and what they rest on, and that give the same figures, can be paired; `without_authors` counts the others.
 
 `rates` prints how often a later reader disagreed, by kind of claim, and writes nothing. It counts
 claims, not readings: of the claims with a reading, those with at least one that disagrees, with the
@@ -388,7 +399,8 @@ say": with 72 read and none differing, the interval ends just under 5%, the pass
 rule). **Enough read is not safe**: one that differs of 72 leaves up to 7.5% wrong not ruled out, and
 the line says so. Beside the rate, not in it: how many of the claims read a physician later withdrew,
 and how many he later edited. It says whose claims were read (`origin`): a figure from claims written
-from the library's text says nothing of those a round wrote from the web. The total is of the claims
+from the library's text says nothing of those a round wrote from the web. `types` gives the same rate by
+type of document (a claim's `type`, or its tier where it gives none). The total is of the claims
 read, not the bank's own rate, since doses and thresholds are sampled above their share. `lines`
 holds all of it as one line each, for the weekly report. A claim whose page the reader could not find
 has no reading; a claim retired by a pull request that removes its reading with it leaves no trace in
@@ -403,6 +415,8 @@ standing changed. A round's second reading of a claim is dropped; a reading of n
 a `withdrawn` or `lapsed` one, from the round that wrote the claim, or dated after today (UTC) is
 refused and reported, and not written. No session copies a reading into `readings/` or edits a standing by hand. An audit's
 reading counts as any round's reading does (the audit's round is a hash of the run's name).
+With `--sample` (the file `sample` wrote) it reports the sampled claims that came back with no reading,
+`not_read`, by type of document: a page that could not be opened gives no reading.
 Without `--readings` the command applies the readings already in `readings/` that a standing does
 not show, and nothing else.
 

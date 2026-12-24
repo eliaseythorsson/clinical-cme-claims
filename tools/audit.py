@@ -1,62 +1,83 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """The weekly audit (eliaseythorsson/clinical-cme#457, spec #454). Standard library only, Python
-3.8+. Four commands; all print ids and counts, never a claim's text.
+3.8+. Five commands; all print ids and counts, never a claim's text.
 
     python3 tools/audit.py sample --n 50 --seed YYYY-MM-DD --out FILE [--exclude-weeks 8]
                                   [--date YYYY-MM-DD]
-    python3 tools/audit.py file [--readings FILE] [--dry-run]
+    python3 tools/audit.py file [--readings FILE] [--sample FILE] [--dry-run]
+    python3 tools/audit.py pairs --out FILE [--n 5]
     python3 tools/audit.py rates
     python3 tools/audit.py lapse --date YYYY-MM-DD [--checks FILE] [--successors FILE] [--dry-run]
 
 `sample` draws a random sample of the bank's claims for a reader to check against their source.
 The sample is stratified by `kind` (each kind in proportion to its share of the pool, and at least
-one of every kind present when `n` allows), and it is the same for the same bank, seed and date. Until
-RATE_MIN claims of it have been read, a dose and a threshold each get at least BOOST_SHARE of the
-sample instead (20 of 50; the size stays `n`), so that `rates` can say something of them soon
-(clinical-cme#756); with enough read, each goes back to its share of the pool.
-The pool leaves out claims that are `withdrawn` or `lapsed` and claims that have a reading in
-`readings/` dated within the last `--exclude-weeks` weeks before `--date` (default: today). The
-line printed is a JSON object: `sampled`, `by_kind`, `pool`, `excluded_recent` and `ids`. FILE is
-that object with one key more, `claims`: a list, one object a claim in the order of `ids`, with
-these keys and no others: `id`, `point`, `kind`, `source` (the claim's source object), `url`,
-`locator`.
+one of every kind present when `n` allows), and it is the same for the same bank, seed and date.
+Until RATE_MIN claims of it have been read, a dose and a threshold each get at least BOOST_SHARE
+of the sample instead (20 of 50; the size stays `n`), so that `rates` can say something of them
+soon (clinical-cme#756); with enough read, each goes back to its share of the pool. At least
+OTHER_MIN of the sample are of tier 2 or 3 (a trial, a review, a page of a society) while the pool
+holds as many (clinical-cme#806): each takes the place of a tier 1 claim of its own kind, or, for
+a kind that is not a dose or threshold, of another such kind, so the size and the share of doses
+and thresholds stay. `by_tier` counts them. The pool leaves out claims that are `withdrawn` or
+`lapsed` and claims that have a reading in `readings/` dated within the last `--exclude-weeks`
+weeks before `--date` (default: today). The line printed is a JSON object: `sampled`, `by_kind`,
+`by_tier`, `pool`, `excluded_recent` and `ids`. FILE is that object with one key more, `claims`: a
+list, one object a claim in the order of `ids`, with these keys and no others: `id`, `point`,
+`kind`, `tier`, `source` (the claim's source object), `url`, `fulltext_url` (null when it has
+none), `locator`. The reader reads a claim whose document the library holds in the library's text,
+and opens the page of any other.
 
 `file` files the readings that came back, through the format's own transition (`claims_reduce`
 "read"), as the nightly merge does for a submission's (clinical-cme#687). FILE holds one reading a
 line (FORMAT.md, "Readings"). Each is checked as a reading of its claim in the bank and counted on
-it, one sub-topic at a time: one that agrees makes a checked claim corroborated, one that disagrees
-makes it contested (a signed claim stays signed, marked by its readings for the weekly demote); the
-reading is appended to `readings/<DOMAIN>/<sub-topic>.jsonl` and the claims file is written when a
-standing changed. A round's second reading of a claim is dropped; a reading that is not one, of no
-claim in the bank, from the round that wrote the claim, of a withdrawn or lapsed claim, or dated
-after today (UTC) is refused, named under `refused` by claim, point and reason, and nothing of it
-is written. No session copies a reading into `readings/` by hand. Before FILE's, the command
-applies the readings already in `readings/` that their claim's standing does not show (those
-`check.py` names: `check.claim_standing_due`), the same way; without `--readings` it does that
-alone. The report: `filed` (readings appended), `dropped`, `refused`, `applied` (claims whose
+it, one sub-topic at a time: one that agrees makes a checked claim corroborated, one that
+disagrees makes it contested (a signed claim stays signed, marked by its readings for the weekly
+demote); the reading is appended to `readings/<DOMAIN>/<sub-topic>.jsonl` and the claims file is
+written when a standing changed. A round's second reading of a claim is dropped; a reading that is
+not one, of no claim in the bank, from the round that wrote the claim, of a withdrawn or lapsed
+claim, or dated after today (UTC) is refused, named under `refused` by claim, point and reason,
+and nothing of it is written. No session copies a reading into `readings/` by hand. Before FILE's,
+the command applies the readings already in `readings/` that their claim's standing does not show
+(those `check.py` names: `check.claim_standing_due`), the same way; without `--readings` it does
+that alone. The report: `filed` (readings appended), `dropped`, `refused`, `applied` (claims whose
 readings in `readings/` were applied), `corroborated` and `contested` (the ids whose standing
-changed), `written`, `problems`. With `--dry-run` nothing is written. A bank that does not check
-clean before the change, a standing its readings do not show apart, is refused and nothing is
-written. Exit 0 when the bank checks clean after the change, 1 when it does not, 2 for a readings
-file that cannot be read or a bank that is not clean.
+changed), `written`, `problems`. With `--sample FILE` (what `sample` wrote) the report also has
+`not_read`: the sampled claims that came back with no reading, because their page could not be
+opened or the place not found: `claims` (how many), `by_type` and `ids`. With `--dry-run` nothing
+is written. A bank that does not check clean before the change, a standing its readings do not
+show apart, is refused and nothing is written. Exit 0 when the bank checks clean after the change,
+1 when it does not, 2 for a readings file that cannot be read or a bank that is not clean.
 
-`rates` reports how often a later reader disagreed, by kind of claim (clinical-cme#756), from every
-reading in `readings/`; it writes nothing. It counts claims, not readings (two readings of one
-claim are not two tests): `read` the claims with a reading, `differs` those of them with at least
-one that disagrees, `agree` and `disagree` the readings themselves, `rate` and `interval` (percent)
-the share that differs and its exact 95% interval (Clopper-Pearson), and `enough_read`: false while
-fewer than RATE_MIN claims are read. True says only that enough were read for the interval to be
-worth reading, never that the kind is safe: one wrong of 72 leaves up to 7.5%. `withdrawn_after` and
-`edited_after` are the read claims a physician then withdrew or edited, whatever the reader said:
-beside the rate, not in it. `origin` counts the claims read by who wrote them: `library` (written
-from the library's text, which the audit's reader reads too) or `round` (read on the web by a
-round); a figure from one says nothing of the other, and `bank_origin` is how many the bank holds of
-each. `kinds` holds one entry a kind, `dose_and_threshold` the two together, `as_read` every claim
-read (not the bank's own rate, since `sample` takes more doses and thresholds than their share),
+`pairs` lists claims that may state the same fact from two independent sources, for a reader to
+judge (clinical-cme#796): both in use, their figures the same and their documents shown to be
+independent (check.claim_no_second_source), not judged yet, and with the same `fact` label, or of one sub-topic
+and kind with most of their words in common. At most `--n`, those with a tier 3 claim first, since
+those gain by it. It judges nothing: a reader who agrees with `claim` against its page and finds
+that `other` states the same fact says so in the reading (`same_as`). FILE holds them, each
+`claim`, `point`, `other`, `other_point` and the two statements; the ids alone are printed, with
+`without_authors`, how many claims in use cannot be paired because they do not say who wrote their
+source.
+
+`rates` reports how often a later reader disagreed, by kind of claim (clinical-cme#756), from
+every reading in `readings/`; it writes nothing. It counts claims, not readings (two readings of
+one claim are not two tests): `read` the claims with a reading, `differs` those of them with at
+least one that disagrees, `agree` and `disagree` the readings themselves, `rate` and `interval`
+(percent) the share that differs and its exact 95% interval (Clopper-Pearson), and `enough_read`:
+false while fewer than RATE_MIN claims are read. True says only that enough were read for the
+interval to be worth reading, never that the kind is safe: one wrong of 72 leaves up to 7.5%.
+`withdrawn_after` and `edited_after` are the read claims a physician then withdrew or edited,
+whatever the reader said: beside the rate, not in it. `origin` counts the claims read by who wrote
+them: `library` (written from the library's text, which the audit's reader reads too) or `round`
+(read on the web by a round); a figure from one says nothing of the other, and `bank_origin` is
+how many the bank holds of each. `types` holds one entry a type of document (clinical-cme#806):
+the claim's `type`, or for one that gives none its tier (`tier 3, type not given`). `kinds` holds
+one entry a kind, `dose_and_threshold` the two together, `as_read` every claim read (not the
+bank's own rate, since `sample` takes more doses and thresholds than their share),
 `quarantined_readings` the readings set aside and so not counted, and `lines` the same as one line
-each for a report. A claim that no reader could find on its page has no reading and is not counted. A
-bank the check refuses is refused (exit 2): a disagreement could be on the refused line.
+each for a report. A claim that no reader could find on its page has no reading and is not
+counted. A bank the check refuses is refused (exit 2): a disagreement could be on the refused
+line.
 
 `lapse` sets `standing` to `lapsed` on the claims whose guideline has a new edition. The signal is
 explicit and never guessed. It has two sources, and this command reads both itself, so no session
@@ -102,6 +123,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,7 +133,9 @@ if HERE not in sys.path:
 import bank as B  # noqa: E402 -- tools/bank.py, beside this file
 from bank import check  # noqa: E402
 
-READING_KEYS = ("id", "point", "kind", "source", "url", "locator")
+READING_KEYS = ("id", "point", "kind", "tier", "source", "url", "fulltext_url", "locator")
+OTHER_MIN = 5  # claims of tier 2 or 3 in a sample, at least, while there are any (clinical-cme#806)
+PAIR_WORDS = 0.6  # of the shorter statement's words that a pair without one label has in common
 
 
 def parse_date(text):
@@ -244,6 +268,11 @@ def _rate(claims):
     return out
 
 
+def claim_type(claim):
+    """The type of document a claim comes from as the rates name it."""
+    return claim.get("type") or "tier %s, type not given" % claim.get("tier")
+
+
 def _rate_line(name, r):
     if not r["read"]:
         return "%s: no claim read yet" % name
@@ -301,11 +330,16 @@ def rates(root=B.ROOT, points=None):
     bank, _, readings = B.read_bank(root, points)
     verdicts, first = read_verdicts(bank, readings), _first_dates(readings)
     kinds = {k: [] for k in check.CLAIM_KINDS}
+    types = {}
     for c in bank["claims"]:
+        types.setdefault((c["tier"], claim_type(c)), [])  # one with no claim read is named too
         if c["id"] in verdicts:
-            kinds[c["kind"]].append((c, verdicts[c["id"]], first[(_subtopic(c), c["id"])]))
+            read = (c, verdicts[c["id"]], first[(_subtopic(c), c["id"])])
+            kinds[c["kind"]].append(read)
+            types[(c["tier"], claim_type(c))].append(read)
     out = {
         "kinds": {k: _rate(v) for k, v in kinds.items()},
+        "types": {name: _rate(v) for (_, name), v in sorted(types.items())},
         "dose_and_threshold": _rate([x for k in BOOSTED for x in kinds[k]]),
         "as_read": _rate([x for v in kinds.values() for x in v]),
         "enough_at": RATE_MIN,
@@ -318,6 +352,7 @@ def rates(root=B.ROOT, points=None):
     out["lines"] = [_rate_line(k, out["kinds"][k]) for k in BOOSTED]
     out["lines"].append(_rate_line("dose and threshold together", pair))
     out["lines"] += [_rate_line(k, v) for k, v in out["kinds"].items() if k not in BOOSTED]
+    out["lines"] += [_rate_line("source: " + k, v) for k, v in out["types"].items()]
     out["lines"].append(
         _rate_line(
             "every claim read (not the bank's own rate: doses and thresholds are sampled above "
@@ -345,6 +380,101 @@ def rates(root=B.ROOT, points=None):
             "%d readings are set aside in quarantine/ and not counted" % out["quarantined_readings"]
         )
     return out
+
+
+def _with_others(chosen, pool, rng):
+    """`chosen` with at least OTHER_MIN claims of tier 2 or 3, as far as `pool` has them: each in the
+    place of a tier 1 claim of its kind, or of another kind that is not boosted and keeps one."""
+    held = {c["id"] for c in chosen}
+    others = sorted(
+        (c for c in pool if c["tier"] != 1 and c["id"] not in held),
+        key=lambda c: (str(c["point"]), c["id"]),
+    )
+    rng.shuffle(others)
+    out = list(chosen)
+    for new in others:
+        if sum(c["tier"] != 1 for c in out) >= min(OTHER_MIN, len(out)):
+            break
+        kinds = [c["kind"] for c in out]
+        firsts = [c for c in out if c["tier"] == 1]
+        places = [c for c in firsts if c["kind"] == new["kind"]]
+        if not places and new["kind"] not in BOOSTED:
+            places = [c for c in firsts if c["kind"] not in BOOSTED and kinds.count(c["kind"]) > 1]
+        if places:
+            out[out.index(rng.choice(places))] = new
+    return out
+
+
+def _words(claim):
+    return {w for w in re.findall(r"[a-z0-9]+", claim["statement"].lower()) if len(w) > 3}
+
+
+def pairs(root=B.ROOT, n=5, points=None):
+    """{"pairs": [the pairs a reader may judge], "found", "without_authors"} (the module's text)."""
+    bank, _, _ = B.read_bank(root, points, partial=True)  # it writes nothing
+    live = [c for c in bank["claims"] if c["standing"] in ("checked", "corroborated", "signed")]
+    told = [c for c in live if c.get("authors") and "rests_on" in c]
+    by_label, by_place = {}, {}
+    for c in told:
+        label = " ".join(str(c.get("fact") or "").casefold().split())
+        if label:
+            by_label.setdefault(label, []).append(c)
+        by_place.setdefault((_subtopic(c), c["kind"]), []).append(c)
+    found = {}
+
+    def look(rows, alike):
+        for i, a in enumerate(rows):
+            for b in rows[i + 1 :]:
+                if any(e["claim"] == b["id"] for e in a.get("same_fact") or []):
+                    continue
+                if alike(a, b) and check.claim_no_second_source(a, b) is None:
+                    # the claim that gains is read: the one of the higher tier number
+                    one, two = sorted((a, b), key=lambda c: (-c["tier"], str(c["point"]), c["id"]))
+                    found[(one["id"], two["id"])] = (one, two)
+
+    def share_words(a, b):
+        x, y = _words(a), _words(b)
+        return bool(x and y) and len(x & y) >= PAIR_WORDS * min(len(x), len(y))
+
+    for rows in by_label.values():
+        look(rows, lambda a, b: True)
+    for rows in by_place.values():
+        look(rows, share_words)
+    order = sorted(
+        found.values(), key=lambda p: (-p[0]["tier"], str(p[0]["point"]), p[0]["id"], p[1]["id"])
+    )
+    return {
+        "pairs": [
+            {
+                "claim": a["id"],
+                "point": a["point"],
+                "other": b["id"],
+                "other_point": b["point"],
+                "statement": a["statement"],
+                "other_statement": b["statement"],
+            }
+            for a, b in order[:n]
+        ],
+        "found": len(order),
+        "without_authors": len(live) - len(told),
+    }
+
+
+def not_read(path, bank, new):
+    """The claims of a sample's file that have none of the `new` readings, counted by type."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            ids = json.load(fh)["ids"]
+        ids = [i for i in ids if isinstance(i, str)]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError("cannot read the sample %s: %s" % (path, type(e).__name__)) from None
+    have, held = {r["claim"] for r in new}, {c["id"]: c for c in bank["claims"]}
+    left = sorted(set(ids) - have)
+    by_type = {}
+    for cid in left:
+        name = claim_type(held[cid]) if cid in held else "no longer in the bank"
+        by_type[name] = by_type.get(name, 0) + 1
+    return {"claims": len(left), "by_type": dict(sorted(by_type.items())), "ids": left}
 
 
 def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None):
@@ -376,10 +506,14 @@ def sample(root=B.ROOT, n=50, seed=None, exclude_weeks=8, date=None, points=None
     for kind in sorted(pool):
         rows = sorted(pool[kind], key=lambda c: (str(c["point"]), c["id"]))
         chosen.extend(rng.sample(rows, take[kind]))
+    chosen = _with_others(chosen, [c for rows in pool.values() for c in rows], rng)
     chosen.sort(key=lambda c: (str(c["point"]), c["id"]))
+    count = lambda key: {k: sum(c[key] == k for c in chosen) for k in {c[key] for c in chosen}}  # noqa: E731 - used twice
+    by_kind = {**dict.fromkeys(take, 0), **count("kind")}
     return {
         "claims": [{k: c.get(k) for k in READING_KEYS} for c in chosen],
-        "by_kind": {k: take[k] for k in sorted(take)},
+        "by_kind": {k: by_kind[k] for k in sorted(by_kind)},
+        "by_tier": {str(k): v for k, v in sorted(count("tier").items())},
         "pool": sum(len(v) for v in pool.values()),
         "excluded": excluded,
     }
@@ -565,11 +699,12 @@ def _read_one(bank, cid, reading, points):
     return (done if counted else bank), counted, done["log"][0]["text"]
 
 
-def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
+def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None, sampled=None):
     """File an audit's readings through the reducer. `readings`: the lines of a readings file
     (text), or None to apply only what `readings/` already holds. Returns the report (the
     module's text). ValueError, and nothing written, when the bank does not check clean before
-    the change but for the standings this command settles."""
+    the change but for the standings this command settles. `sampled`: the file `sample` wrote, for the
+    claims of it that came back unread."""
     points = check.load_points() if points is None else points
     folders = _bank_folders(root)
     before, _ = check.check(folders, points=points, root=root, standings=False)
@@ -643,6 +778,7 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
         now = B.find(bank, cid, reading["point"])
         if any(now.get(k) != record.get(k) for k in ("standing", "same_fact")):
             touched.add(sub)
+    unread = {"not_read": not_read(sampled, bank, new)} if sampled else {}  # before any write
     changed = {"corroborated": [], "contested": []}
     for c in bank["claims"]:
         if c["standing"] != start[(_subtopic(c), c["id"])]:
@@ -656,6 +792,7 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
         "dropped": dropped,
         "refused": refused,
         "applied": len(applied),
+        **unread,
         **{k: sorted(v) for k, v in changed.items()},
         "written": written,
         "problems": problems,
@@ -663,7 +800,9 @@ def file_readings(root=B.ROOT, readings=None, dry_run=False, points=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="The weekly audit: sample, file, rates and lapse.")
+    parser = argparse.ArgumentParser(
+        description="The weekly audit: sample, file, pairs, rates and lapse."
+    )
     parser.add_argument("--root", default=B.ROOT, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("sample", help="a stratified random sample of claims to read again")
@@ -674,7 +813,11 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     f = sub.add_parser("file", help="file the readings that came back, through the reducer")
     f.add_argument("--readings", help="a file of readings, one a line (default: none new)")
+    f.add_argument("--sample", help="what `sample` wrote: names its claims that have no reading")
     f.add_argument("--dry-run", action="store_true")
+    q = sub.add_parser("pairs", help="claims that may state one fact, for a reader to judge")
+    q.add_argument("--n", type=int, default=5)
+    q.add_argument("--out", required=True)
     sub.add_parser("rates", help="how often a later reader disagreed, by kind of claim")
     p = sub.add_parser("lapse", help="lapse the claims of superseded guideline editions")
     p.add_argument("--successors", help="default: successors.json at the bank's root")
@@ -692,6 +835,7 @@ def main(argv=None):
             printed = {
                 "sampled": len(out["claims"]),
                 "by_kind": out["by_kind"],
+                "by_tier": out["by_tier"],
                 "pool": out["pool"],
                 "excluded_recent": out["excluded"],
                 "ids": [c["id"] for c in out["claims"]],
@@ -700,6 +844,16 @@ def main(argv=None):
                 json.dump({**printed, "claims": out["claims"]}, fh, ensure_ascii=False, indent=1)
                 fh.write("\n")
             print(json.dumps(printed))
+            return 0
+        if args.command == "pairs":
+            if args.n < 1:
+                raise ValueError("--n must be at least 1")
+            out = pairs(args.root, args.n)
+            with open(args.out, "w", encoding="utf-8") as fh:
+                json.dump(out, fh, ensure_ascii=False, indent=1)
+                fh.write("\n")
+            ids = [[p["claim"], p["other"]] for p in out["pairs"]]
+            print(json.dumps({**out, "pairs": ids}))
             return 0
         if args.command == "rates":
             print(json.dumps(rates(args.root), indent=1))
@@ -714,7 +868,7 @@ def main(argv=None):
                     raise ValueError(
                         "cannot read %s: %s" % (args.readings, type(e).__name__)
                     ) from None
-            out = file_readings(args.root, text, args.dry_run)
+            out = file_readings(args.root, text, args.dry_run, sampled=args.sample)
             out["dry_run"] = args.dry_run
             print(json.dumps(out, indent=1))
             return 1 if out["problems"] else 0
