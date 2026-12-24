@@ -446,6 +446,14 @@ class TheUrlGuards(unittest.TestCase):
             self.assertNotEqual(problems(fulltext_url=url), [], url)
             self.assertNotEqual(problems(submission=True, url=url), [], url)
 
+    def test_an_address_a_shell_would_run_is_not_submitted(self):
+        for bad in ("$(id)", "`id`", "';id;'"):
+            for name in ("url", "fulltext_url"):
+                address = {name: "https://example.org/" + bad}
+                self.assertNotEqual(problems(submission=True, **address), [], address)
+                self.assertEqual(problems(**address), [], address)  # one held stays readable
+        self.assertEqual(problems(submission=True, url="https://example.org/a%27b?x=(1)"), [])
+
     def test_a_public_https_address_and_an_open_full_text(self):
         self.assertEqual(problems(url="https://doi.org/10.1136/x"), [])
         self.assertEqual(problems(fulltext_url="https://europepmc.org/article/MED/1"), [])

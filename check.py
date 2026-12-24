@@ -13,16 +13,19 @@ Python 3.8+.
                                           many claims and readings they submitted earlier today
     python3 check.py --cut-points BLUEPRINT --commit SHA
                                           write decision_points.txt from a blueprint.json
+    python3 check.py --cut-subjects SUBJECTS... --commit SHA
+                                          write subjects.txt from clinical-cme's subject list
 
 It refuses a claim without a source or a url; a url (or a full-text url) that is not https or
 names a private, loopback or link-local address; a statement over 500 characters; markup or a link
 in any of a claim's text; text that addresses a model; an unknown decision point: a sub-topic the
 blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not have (against
-decision_points.txt, cut from the default blueprint, so that the check runs offline); an anchor
-over 12 words; a type and a tier that do not fit; in a submission, a standing above checked, a
-signature or an endorsement; in a bank file, a claim of another sub-topic than the file's, an id
-twice (in one file, or in two of the files checked: the tools find a claim by its id alone,
-clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
+decision_points.txt, cut from the default blueprint, so that the check runs offline); a subject
+that is not on the subject list (against subjects.txt, cut from clinical-cme's list;
+clinical-cme#802); an anchor over 12 words; a type and a tier that do not fit; in a submission, a
+standing above checked, a signature or an endorsement; in a bank file, a claim of another
+sub-topic than the file's, an id twice (in one file, or in two of the files checked: the tools
+find a claim by its id alone, clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
 (readings/<DOMAIN>/<sub-topic>.jsonl, or a submission's) must read a claim of the bank's file of
 its sub-topic, name its round as an anonymous hash, not be by the round that wrote the claim, come
 once a round, and say what it read when it disagrees. A submission over 1 MB, or one that takes
@@ -56,6 +59,8 @@ from urllib.parse import unquote, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 POINTS_FILE = os.path.join(HERE, "decision_points.txt")
 BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.json"
+SUBJECTS_FILE = os.path.join(HERE, "subjects.txt")
+SUBJECTS_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/subjects*.json"
 
 # ==== COPY from clinical-cme cme_engine/claims_format.py: begin ====
 # ---------------------------------------------------------------- a claim's fields
@@ -86,9 +91,11 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # come from independent ones (#796): `authors`, each as `Surname AB` (a body only when no person is
 # named), and `ids`, its own `doi:` and `pmid:`. `same_fact`, the bank's own, names the claims that a
 # reader judged to state the same fact, and whether each corroborates this one now ("standing",
-# below). A claim without them reads as before: it never counts as
-# endorsed, nor as independent of another. No other field is allowed, so nothing about a learner
-# reaches a bank file.
+# below). A claim without them reads as before: it never counts as endorsed, nor as independent of
+# another. `subjects`: what the claim is about, one to CLAIM_SUBJECTS_MAX labels of the subject list
+# (templates/subjects.json, which the bank holds as subjects.txt; issue #802), none twice, by which a
+# search over the whole bank finds it; a claim without it reads as before. No other field is
+# allowed, so nothing about a learner reaches a bank file.
 
 CLAIM_FIELDS = (
     "id",
@@ -117,6 +124,7 @@ CLAIM_OPTIONAL = (
     "signed",
     "history",
     "comments",
+    "subjects",
 )
 CLAIM_EDITABLE = ("statement", "source", "locator", "url", "fulltext_url")  # a physician may edit
 CLAIM_COMMENT_FIELDS = ("at", "note")
@@ -153,6 +161,8 @@ CLAIM_ORIGINS = ("round", "library")
 CLAIM_STATEMENT_MAX = 500  # characters (the owner raised it from 300 on 2026-12-13)
 CLAIM_ANCHOR_MAX_WORDS = 12
 CLAIM_FACT_MAX = 80  # characters
+CLAIM_SUBJECTS_MAX = 6  # labels a claim
+CLAIM_SUBJECT_MAX = 80  # characters a label
 CLAIM_TEXT_MAX = 300  # characters, for the locator and the source's title and body
 CLAIM_NEEDS_SIGNATURE = ("dose", "threshold")  # facts a physician acts on by number
 CLAIM_SIGNED_STANDINGS = ("signed", "contested")  # may hold `signed`: signed, or demoted
@@ -527,10 +537,13 @@ def claim_needs_signature(claim):
 
 
 # The figures of two statements that a reader judged to state the same fact (#796) are compared
-# here, whatever the reader said: figures that differ are never one fact. It compares strictly and
-# in order, each number with its sign, its limit (at least, below) and its unit, and every word
-# that says an amount or a frequency; two ways of writing one figure that it does not know to be
-# the same count as different, the safe side.
+# here, whatever the reader said: figures that differ are never one fact. Each statement is cut to
+# its run, in the order written: every number, every sign, the word after a number (its unit),
+# and every word of comparison, negation, amount, time and frequency (CLAIM_RUN_WORD). The two runs
+# are the same or they are not. Before that only what the small tables below hold is written alike;
+# another way of saying the same (`twice daily` and `bid`, `5 to 10` and `5-10`) counts as different,
+# the safe side. What is no figure stays the reader's to judge: the drug, the route, whether a dose
+# is raised or lowered by it.
 
 CLAIM_NUMBER_WORDS = {
     w: str(n)
@@ -542,35 +555,38 @@ CLAIM_NUMBER_WORDS = {
         )
     )
 }
-CLAIM_AMOUNT_WORD = re.compile(
-    r"\b(?:half|halves|halv(?:ed?|ing)|thirds?|quarters?|fifths?|tenths?|once|twice|thrice"
-    r"|single|doubl(?:ed?|ing)|tripl(?:ed?|ing)|quadrupl(?:ed?|ing)|dozen|couple|twent\w+|thirty"
-    r"|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|hourly"
-    r"|daily|nightly|weekly|fortnight(?:ly)?|monthly|quarterly|yearly|annual(?:ly)?|alternate"
-    r"|nocte|mane|bedtime|morning|evening|night|od|bd|bid|tid|tds|qid|qds|qd|qod|stat)\b",
+CLAIM_AMOUNT_WORDS = (
+    r"hal(?:f|ves?|ved|ving)|thirds?|quarters?|fifths?|tenths?|once|twice|thrice|singl\w+|doubl\w+"
+    r"|tripl\w+|quadrupl\w+|dozen|couple|few|several|twent\w+|thirt\w+|fort(?:y|ies)|fift(?:y|ies)"
+    r"|sixt(?:y|ies)|sevent(?:y|ies)|eight(?:y|ies)|ninet(?:y|ies)|hundreds?|thousands?|millions?"
+    r"|billions?|\w*(?:hour|dai|night|week|month|quarter|year|annual)ly|fortnight|annual|alternate"
+    r"|nocte|mane|bedtime|mornings?|evenings?|nights?|noon|od|om|bd|bid|tid|tds|qid|qds|qd|qod"
+    r"|q[ah]?[ap]m|qhs|stat"
+)
+CLAIM_AMOUNT_WORD = re.compile(r"(?:%s)\Z" % CLAIM_AMOUNT_WORDS)
+CLAIM_RUN_WORD = re.compile(
+    r"(?:%s"
+    % CLAIM_AMOUNT_WORDS
+    # comparison and negation
+    + r"|not?|nor|never|cannot|without|except|unless|only|greater|greatest|larger|largest|bigger"
+    r"|smaller|smallest|longer|longest|shorter|shortest|heavier|lighter|more|most|less|lesser|least"
+    r"|fewer|fewest|high|higher|highest|low|lower|lowest|old|older|young|younger|early|earlier|late"
+    r"|later|above|below|beneath|over|under|beyond|past|exceed\w*|surpass\w*|minim\w+|maxim\w+|min"
+    r"|max|equal\w*|same|up|down|until|till|within|after|before|between|outside|inside|since|during"
+    r"|about|around|approx\w*|roughly|nearly|almost|or|either|plus|minus|negative|positive|upper"
+    r"|limit\w*"
+    # time and frequency
+    r"|every|each|per|other|first|second|fourth|sixth|seventh|eighth|ninth|last|next|consecutive"
+    r"|\w*(?:day|week|month|year|hour|minute|night)(?:s|time)?|seconds|hrs?|mins?|wks?|yrs?|q|am|pm"
+    r"|ac|pc|hs|prn|times"
+    # amounts, wherever they stand
+    r"|mg|mcg|ug|kg|ng|ml|mmol|meq|iu|mmhg|bpm|units?|(?:milli|micro|nano|pico|kilo)?grams?"
+    r"|(?:milli)?lit(?:re|er)s?|tablets?|capsules?|puffs?|drops?|sprays?|ampoules?|vials?|sachets?"
+    r"|pills?|suppositor(?:y|ies)|patch(?:es)?)\Z",
     re.I,
 )
-CLAIM_LIMITS = (
-    ("ge", r"at least|(?:no|not) (?:less|fewer|lower) than|minimum(?: of)?|≥|>="),
-    ("le", r"at most|(?:no|not) (?:more|greater|higher) than|up to|maximum(?: of)?|≤|<="),
-    ("gt", r"(?:more|greater|higher) than|above|over|exceed(?:s|ing)?|>"),
-    ("lt", r"(?:less|fewer|lower) than|below|under|<"),
-    ("within", r"within"),
-    ("after", r"after"),
-    ("before", r"before"),
-)
-CLAIM_LIMITS_AFTER = (
-    ("ge", r"(?:or|and) (?:more|above|over|higher|greater|older)"),
-    ("le", r"(?:or|and) (?:less|fewer|below|under|lower|younger)"),
-)
-CLAIM_FIGURE = re.compile(
-    "(?:(?:%s)\\s*(?:(?:an?|the)\\s+)?)?"
-    % "|".join("(?P<%s>%s)" % x for x in CLAIM_LIMITS)
-    + r"(?P<minus>(?<![\w)])-\s?)?(?P<num>\d+(?:[.,]\d+)*)"
-    r"(?:\s*-?\s*(?P<unit>%|[^\W\d_]+(?:\s*(?:/|\bper\b)\s*[^\W_]+)*))?"
-    + "(?:\\s*(?:%s)\\b)?"
-    % "|".join("(?P<%s_after>%s)" % x for x in CLAIM_LIMITS_AFTER),
-    re.I,
+CLAIM_AFTER_NUMBER = frozenset(  # words that may follow a number and are no unit
+    re.findall(r"\w+", "a an and as at for if in is it of on the to when with was are be by from")
 )
 CLAIM_UNIT_NAMES = {
     name: unit
@@ -590,12 +606,17 @@ CLAIM_UNIT_NAMES = {
     )
     for name in names.split()
 }
-
-
 CLAIM_EACH = {"day": "daily", "week": "weekly", "month": "monthly", "year": "yearly"}
 CLAIM_HOW_OFTEN = re.compile(
     r"\b(?:(once|twice|thrice)(?:\s+(?:an?|per|each|every)\s+|[\s-]+)|(?:every|each)\s+)"
     r"(day|week|month|year|daily|weekly|monthly|yearly)\b",
+    re.I,
+)
+CLAIM_RUN_TOKEN = re.compile(
+    r"(?P<num>\d+(?:[.,]\d+)*)|(?P<word>[^\W\d_]+(?:-[^\W\d_]+)*)|(?P<minus>-)(?=\s?\d)|(?P<sign>[^\w\s])"
+)
+CLAIM_RUN_LEAD = re.compile(  # small words that count only before a number, or before `a day`
+    r"\b(and|by|for|from|in|to|x)(?=\s+(?:[^\w\s]*\s?\d|an?\s+(?:minute|hour|day|week|month|year)\b))",
     re.I,
 )
 
@@ -609,12 +630,9 @@ def _claim_how_often(m):
 
 
 def _claim_unit(text):
-    """A figure's unit as two are compared. Case is kept in a symbol: mU is not MU."""
-    out = []
-    for part in re.split(r"\s*(?:/|\bper\b)\s*", text or "", flags=re.I):
-        part = part if len(part) <= 3 else part.casefold()
-        out.append(CLAIM_UNIT_NAMES.get(part, part))
-    return "/".join(out)
+    """A unit as two are compared. Case is kept in a symbol: mU is not MU."""
+    text = text if len(text) <= 3 else text.casefold()
+    return CLAIM_UNIT_NAMES.get(text, text)
 
 
 def _claim_number(text):
@@ -630,8 +648,8 @@ def _claim_number(text):
     return text
 
 
-def claim_figures_said(statement):
-    """The figures of a statement, in order, then its words of amount and frequency, sorted."""
+def _claim_run_text(statement):
+    """A statement with what the tables hold written one way."""
     s = re.sub(
         "[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u207a\u207b]+",
         lambda m: "^" + unicodedata.normalize("NFKC", m.group(0)),
@@ -639,26 +657,56 @@ def claim_figures_said(statement):
     )
     s = re.sub("([\u00bc-\u00be\u2150-\u215e])", r" \1 ", s)
     s = re.sub("[\u2010-\u2015\u2212]", "-", unicodedata.normalize("NFKC", s))
-    s = re.sub(r"\bper\s?cent\b", "%", " ".join(s.replace("\u2044", "/").split()), flags=re.I)
+    s = re.sub("[\u00b7\u2022\u2219\u22c5\u066b](?=\\d)", ".", s.replace("\u2044", "/"))
+    s = re.sub(r"(?<!\d)[.,](?=\d)", " 0.", s)  # .5 is 0.5, never 5
+    # b.i.d. is bid, a.m. is am
+    s = re.sub(r"\b(?:[^\W\d_]\.\s?){2,}", lambda m: re.sub(r"[.\s]", "", m.group(0)) + " ", s)
+    s = re.sub(r"n['\u2019]t\b", " not", " ".join(s.split()), flags=re.I)
+    s = re.sub(r"\bper\s?cent\b", "%", s, flags=re.I)
     s = CLAIM_HOW_OFTEN.sub(_claim_how_often, s)
-    words = sorted(
-        " ".join(m.group(0).casefold().split())
-        for rx in (CLAIM_AMOUNT_WORD, CLAIM_SPELLED_FIGURE)
-        for m in rx.finditer(s)
-    )
     s = re.sub(
         r"\b(?:%s)\b" % "|".join(CLAIM_NUMBER_WORDS),
         lambda m: CLAIM_NUMBER_WORDS[m.group(0).casefold()],
         s,
         flags=re.I,
     )
-    out = []
-    for m in CLAIM_FIGURE.finditer(s):
-        limits = [
-            k.split("_")[0] for k, v in m.groupdict().items() if v and k not in ("num", "unit")
-        ]
-        out.append((sorted(limits), _claim_number(m.group("num")), _claim_unit(m.group("unit"))))
-    return out + words
+    s = re.sub(r"\bper\b|\ban?(?=\s+(?:minute|hour|day|week|month|year)\b)", "/", s, flags=re.I)
+    s = re.sub("\u2265|\u2267|\u2a7e|>\\s?=|\\bat least\\b", " \u2265 ", s, flags=re.I)
+    return re.sub("\u2264|\u2266|\u2a7d|<\\s?=|\\bat most\\b", " \u2264 ", s, flags=re.I)
+
+
+def claim_figures_said(statement):
+    """The run of a statement's figures, in the order written (see above); empty when it holds no
+    figure: no number and no word of amount or frequency."""
+    s = _claim_run_text(statement)
+    lead = {m.start(1) for m in CLAIM_RUN_LEAD.finditer(s)}
+    out, figure, unit_next = [], False, False
+    for m in CLAIM_RUN_TOKEN.finditer(s):
+        kind, text = m.lastgroup, m.group(0)
+        if kind == "num":
+            out.append(_claim_number(text))
+            figure, unit_next = True, True
+        elif kind == "minus":
+            # a range has its dash between two figures; anywhere else it is a sign of the number
+            out.append("-" if m.start() and s[m.start() - 1].isalnum() else "minus")
+        elif kind == "sign":
+            # a full stop, a comma or a bracket says nothing of a figure; any other sign does
+            if text in "%\u2030\u00b0/^" or unicodedata.category(text) == "Sm":
+                out.append(text)
+                unit_next = text in "/\u00b0"
+            elif text != "-":
+                unit_next = False
+        else:
+            after, unit_next = unit_next, False
+            folded = text.casefold()
+            if folded in CLAIM_AFTER_NUMBER and m.start() not in lead:
+                continue
+            # `bi-weekly` and `low-dose` count whole when a part of them does
+            said = any(CLAIM_RUN_WORD.match(part) for part in folded.split("-"))
+            if m.start() in lead or after or said:
+                out.append(_claim_unit(text if after else folded))
+            figure = figure or any(CLAIM_AMOUNT_WORD.match(part) for part in folded.split("-"))
+    return out if figure or CLAIM_SPELLED_FIGURE.search(statement or "") else []
 
 
 def claim_figures_agree(a, b):
@@ -691,6 +739,8 @@ CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_key che
     r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?"
     r"(?:Z|([+-])([0-9]{2}):([0-9]{2}))?)?\Z"
 )
+# a subject's label as the list writes it: lower case, words one space apart (claim_subject_ok)
+CLAIM_SUBJECT_RE = re.compile(r"^[^\W_](?:[ ]?[^\W_]|[ ]?[-'\u2019+/.,()&%])*\Z")
 # what no text holds: a line end, another control character, a lone surrogate
 CLAIM_UNWRITABLE = r"\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff"
 CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"" + CLAIM_UNWRITABLE + r"]+\Z")
@@ -831,6 +881,20 @@ def claim_signature_key(action, at):
     return key, objects
 
 
+CLAIM_URL_SHELL = re.compile(r"['`]|\$\(")
+
+
+def claim_url_shell_problems(claim):
+    """The addresses of a claim that enters the bank which hold what a shell reads as a command: a
+    submitter wrote them, and the weekly audit hands them to a reader in the shell. Only at entry:
+    a claim the bank holds already stays readable."""
+    return [
+        "%s: no quote, backtick or $( in an address (write it percent-encoded, %%27 for ')" % name
+        for name in ("url", "fulltext_url")
+        if isinstance(claim.get(name), str) and CLAIM_URL_SHELL.search(claim[name])
+    ]
+
+
 def claim_url_problems(name, url):
     """What is wrong with a claim's url or full-text url: it is an https address of a public
     host, named or as a public IP address; never a private, loopback, link-local or reserved
@@ -864,11 +928,38 @@ def claim_url_problems(name, url):
     return []
 
 
-def claim_problems(claim, points=None, submission=False):
+def claim_subject_ok(label):
+    """Whether `label` is written as a label of the subject list is: text of at most
+    CLAIM_SUBJECT_MAX characters, lower case, letters, digits and a few marks, one space apart."""
+    return (
+        isinstance(label, str)
+        and len(label) <= CLAIM_SUBJECT_MAX
+        and label == label.lower()
+        and bool(CLAIM_SUBJECT_RE.match(label))
+    )
+
+
+def _claim_subjects_problems(labels, subjects):
+    """What is wrong with a claim's `subjects`; `subjects` as in `claim_problems`."""
+    if not isinstance(labels, list) or not 1 <= len(labels) <= CLAIM_SUBJECTS_MAX:
+        return ["subjects: a list of one to %d labels of the subject list" % CLAIM_SUBJECTS_MAX]
+    if not all(claim_subject_ok(x) for x in labels):
+        return ["subjects: each a label of the subject list, in lower case"]
+    out = []
+    if len(set(labels)) != len(labels):
+        out.append("subjects: a label twice")
+    unknown = [x for x in labels if subjects is not None and x not in subjects]
+    if unknown:
+        out.append("subjects not on the subject list: %s" % ", ".join(unknown))
+    return out
+
+
+def claim_problems(claim, points=None, submission=False, subjects=None):
     """What is wrong with one claim, as a list of lines (empty when nothing is). `points`: the
     blueprint's sub-topics, {id: how many numbered decision points it has} (`bank_points`), or
     only their ids (then a point's number is not checked); None skips that check. `submission`:
-    the claim is submitted, so its standing may be checked at most."""
+    the claim is submitted, so its standing may be checked at most. `subjects`: the subject
+    list's labels, which the claim's own must be among; None (no list at hand) skips that."""
     if not isinstance(claim, dict):
         return ["a claim is a JSON object"]
     out = []
@@ -983,6 +1074,8 @@ def claim_problems(claim, points=None, submission=False):
         out.extend(found)
     if "fulltext_url" in claim:
         out.extend(claim_url_problems("fulltext_url", claim["fulltext_url"]))
+    if submission:
+        out.extend(claim_url_shell_problems(claim))
     if "round" in claim and not (
         isinstance(claim["round"], str) and CLAIM_ROUND_RE.match(claim["round"])
     ):
@@ -1015,6 +1108,8 @@ def claim_problems(claim, points=None, submission=False):
             out.append("fact: a short label, at most %d characters" % CLAIM_FACT_MAX)
         else:
             out.extend(_claim_text_problems("fact", fact))
+    if "subjects" in claim:
+        out.extend(_claim_subjects_problems(claim["subjects"], subjects))
 
     if "standing" in claim:
         standing = claim["standing"]
@@ -1198,9 +1293,9 @@ def claim_line(claim):
     return json.dumps({k: claim[k] for k in keys}, ensure_ascii=False)
 
 
-def read_bank_file(text, points=None, point=None, submission=False):
+def read_bank_file(text, points=None, point=None, submission=False, subjects=None):
     """(claims, problems) of a bank file's or a submission's text. `point`: the file's own
-    sub-topic, which every claim's point must name; `points` and `submission` as in
+    sub-topic, which every claim's point must name; `points`, `submission` and `subjects` as in
     `claim_problems`. Each problem is a line "line N: …"; a claim with any problem is left out."""
     claims, problems, seen = [], [], set()
     for n, line in enumerate(text.splitlines(), 1):
@@ -1211,7 +1306,7 @@ def read_bank_file(text, points=None, point=None, submission=False):
         except ValueError as e:
             problems.append("line %d: not JSON (%s)" % (n, e))
             continue
-        found = claim_problems(claim, points=points, submission=submission)
+        found = claim_problems(claim, points=points, submission=submission, subjects=subjects)
         if isinstance(claim, dict):
             mine = claim.get("point")
             if point is not None and not (isinstance(mine, str) and claim_subtopic(mine) == point):
@@ -1642,9 +1737,8 @@ CLAIM_NAME_AFTER = re.compile(
 )
 # degrees and places that may be taken for initials: what stands alone after a surname is then no
 # known initial
-CLAIM_NOT_INITIALS = frozenset(
-    re.findall(r"\w+", "MD DO MA BA BS MS MB BM DM RN PA MPH MBA UK US USA EU UN NHS WHO")
-)
+CLAIM_NOT_INITIALS = frozenset(re.findall(r"\w+", "MD DO MA BA BS MS MB BM DM RN PA MPH MBA"))
+CLAIM_NOT_PERSON = frozenset(re.findall(r"\w+", "UK US USA EU UN NHS WHO"))  # a body's, or a place
 CLAIM_NAME_PARTICLES = frozenset(
     re.findall(
         r"\w+",
@@ -1652,7 +1746,7 @@ CLAIM_NAME_PARTICLES = frozenset(
     )
 )
 CLAIM_BODY_WORD = re.compile(  # a word of a body's name, folded: never taken for a surname
-    r"^(?:societ|associat|academ|colleg|committ|council|commission|organi[sz]|minist|institut"
+    r"^(?:cochrane|diseas|societ|associat|academ|colleg|committ|council|commission|organi[sz]|minist|institut"
     r"|agenc|foundation|federat|network|collaborat|consorti|universit|hospital|department|panel"
     r"|board|investigator|trialist|working|group|task|force|union|authorit|administrat|office"
     r"|leag|initiat|program|guideline|centre|center|national|international|european|american"
@@ -1669,7 +1763,7 @@ def _claim_ascii(text):
 
 def _claim_surname(word):
     """A surname's word as it is compared: Muller, Mueller and Müller are one."""
-    word = re.sub(r"^mac(?=[a-z]{3})", "mc", word.casefold())
+    word = re.sub(r"^mac(?=[a-z]{3})", "mc", word.casefold()).replace("dj", "d")
     return re.sub(r"th", "t", re.sub(r"([aou])e", r"\1", word).replace("aa", "a"))
 
 
@@ -1684,10 +1778,14 @@ def _claim_person(name):
     if not re.match(r"^[A-Za-z .,-]+\Z", text):
         return None
     words, initials = re.sub(r"[.,]", " ", text).split(), []
-    while words and re.match(r"^[A-Z]{1,4}(?:-[A-Z])*-?\Z", words[-1]):
+    while words and re.match(r"^[A-Z]{1,3}(?:-[A-Z])*-?\Z", words[-1]):
         initials.insert(0, words.pop().replace("-", ""))
     parts = [w for word in words for w in word.split("-") if w]
-    if not initials or not any(re.search("[a-z]", w) for w in parts):
+    if (
+        not initials
+        or CLAIM_NOT_PERSON & set(initials)
+        or not any(re.search("[a-z]", w) for w in parts)
+    ):
         return None
     if any(CLAIM_BODY_WORD.match(w.casefold()) for w in parts):
         return None
@@ -1728,7 +1826,10 @@ def _claim_cited(entries):
 def _claim_doi(text):
     for _ in range(3):  # an address may be encoded more than once
         text = unquote(text)
-    return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKC", text).casefold())
+    text = unicodedata.normalize("NFKC", text).casefold()
+    # an edition of one document: `.pub3` of a Cochrane review, `v2` of a preprint
+    text = re.sub(r"(?<=[a-z0-9])(?:\.pub\d+|\.?v\d+)(?=\Z|[./?#])", "", text)
+    return re.sub(r"[^a-z0-9]+", "", text)
 
 
 def _claim_own_ids(claim):
@@ -2003,7 +2104,7 @@ def _claims_edit(bank, c, who, action, clinicians, points):
     if edited["url"] != c.get("url") or _claim_title(edited) != _claim_title(c):
         for k in ("endorsed", "authors", "ids", "rests_on"):  # said of the document it named before
             edited.pop(k, None)
-    why = claim_problems(edited, points=points)
+    why = claim_problems(edited, points=points) + claim_url_shell_problems(fields)
     if why:
         return _bank_refuse(bank, "; ".join(why) + ". The claim is as it was.")
     before = {"at": at}
@@ -2250,6 +2351,50 @@ def cut_points(blueprint_path, commit, out=POINTS_FILE):
     return points
 
 
+_SUBJECTS = {}  # {path: labels}: the list is asked for once a file read
+
+
+def load_subjects(path=SUBJECTS_FILE):
+    """The labels a claim's `subjects` may hold, from subjects.txt: one a line ("#" at the start
+    of a line starts a comment); None, which checks their form alone, when there is no such file."""
+    if path not in _SUBJECTS:
+        labels = None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                lines = [line.strip() for line in fh]
+            labels = frozenset(x for x in lines if x and not x.startswith("#"))
+        _SUBJECTS[path] = labels
+    return _SUBJECTS[path]
+
+
+def cut_subjects(paths, commit, out=SUBJECTS_FILE):
+    """Write subjects.txt, the labels alone, from the files of clinical-cme's subject list.
+    ValueError for a file that is not one, or a label out of form."""
+    labels = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict) or not isinstance(doc.get("subjects"), dict):
+            raise ValueError("%s is not a subject list" % path)
+        labels.extend(doc["subjects"])
+    bad = [x for x in labels if not claim_subject_ok(x)]
+    if bad or len(set(labels)) != len(labels):
+        raise ValueError("a label out of form or in two files: %r" % bad[:3])
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(
+            "# The labels of clinical-cme's subject list, one a line, which a claim's `subjects`\n"
+            "# are held to. Cut from eliaseythorsson/clinical-cme at %s,\n"
+            "# %s, by\n"
+            "#   python3 check.py --cut-subjects <clinical-cme>/%s --commit <sha>\n"
+            "# Refresh it the same way when the list changes. A label taken off the list makes\n"
+            "# every claim that has it refused: change those claims in the same pull request.\n"
+            % (commit, SUBJECTS_PATH, SUBJECTS_PATH)
+        )
+        fh.write("".join(x + "\n" for x in sorted(labels)))
+    _SUBJECTS.pop(out, None)
+    return labels
+
+
 # ---------------------------------------------------------------- a standing and its readings
 #
 # The bank's own check (clinical-cme#687), not the engine's: a claim's standing agrees with the
@@ -2469,7 +2614,9 @@ def bank_claims(root, subtopic, points=None, cache=None):
         path = os.path.join(root, *bank_path(subtopic).split("/"))
         try:
             with open(path, encoding="utf-8") as fh:
-                found = read_bank_file(fh.read(), points=points, point=subtopic)[0]
+                found = read_bank_file(
+                    fh.read(), points=points, point=subtopic, subjects=load_subjects()
+                )[0]
             cache[subtopic] = {c["id"]: c for c in found}
         except (OSError, UnicodeDecodeError):
             cache[subtopic] = None
@@ -2519,7 +2666,9 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
         if refused:
             return ["submission refused: %s" % p for p in refused], 0
         for path, text in zip(paths, texts):
-            claims, found = read_bank_file(text, points=points, submission=True)
+            claims, found = read_bank_file(
+                text, points=points, submission=True, subjects=load_subjects()
+            )
             count += len(claims)
             problems.extend("%s:%s" % (path, p[len("line ") :]) for p in found)
         for path, text in zip(readings, texts[len(paths) :]):
@@ -2556,7 +2705,9 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             continue
         mine = theirs = None  # the sub-topic's claims and readings, for the standings
         if folder == BANK_FOLDER:
-            found_items, found = read_bank_file(text, points=points, point=point)
+            found_items, found = read_bank_file(
+                text, points=points, point=point, subjects=load_subjects()
+            )
             mine, theirs = found_items, bank_readings(root, point, points)
             # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
             # patch a claim by its id alone (clinical-cme#689); a file is the file it is, not its
@@ -2621,7 +2772,10 @@ def main(argv=None):
         help="claims and readings the submitter submitted earlier today",
     )
     parser.add_argument("--cut-points", metavar="BLUEPRINT", help="write decision_points.txt")
-    parser.add_argument("--commit", help="the clinical-cme commit the blueprint is from")
+    parser.add_argument(
+        "--cut-subjects", nargs="+", metavar="SUBJECTS", help="write subjects.txt from its files"
+    )
+    parser.add_argument("--commit", help="the clinical-cme commit the file cut is from")
     args = parser.parse_args(argv)
     if args.cut_points:
         if not args.commit:
@@ -2631,6 +2785,11 @@ def main(argv=None):
             "decision_points.txt: %d sub-topics, %d decision points"
             % (len(points), sum(points.values()))
         )
+        return 0
+    if args.cut_subjects:
+        if not args.commit:
+            parser.error("--cut-subjects needs --commit, the clinical-cme commit it is cut from")
+        print("subjects.txt: %d labels" % len(cut_subjects(args.cut_subjects, args.commit)))
         return 0
     if args.readings and not args.submission:
         parser.error("--readings is part of a submission: give --submission")
