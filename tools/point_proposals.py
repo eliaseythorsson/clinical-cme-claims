@@ -6,7 +6,8 @@
     python3 tools/point_proposals.py find --cme DIR           what could be proposed; writes nothing
     python3 tools/point_proposals.py add --cme DIR --subtopic ID --subject LABEL --text "..."
     python3 tools/point_proposals.py list [--claims]          every proposal; with the claims' text
-    python3 tools/point_proposals.py approve ID [--text "..."]        his yes, or his own wording
+    python3 tools/point_proposals.py approve ID [--text "..."] [--cme DIR --tag TAG]
+                                                              his yes, or his own wording
     python3 tools/point_proposals.py reject ID
     python3 tools/point_proposals.py file --cme DIR           after the blueprint has the point
         [--today YYYY-MM-DD]    DIR: a checkout of clinical-cme
@@ -20,12 +21,18 @@ label or a synonym. It works from the claims' `subjects`: a claim without them i
 
 `add` writes one that `find` lists, with a line in our own words saying what is to be decided. The
 line reaches a public blueprint, so it may share no eight words in a row, and no number, with the
-claims behind it. At most two are added in a calendar month, whatever became of them. A subject
+claims behind it (statement, fact and anchor), and may not name their sources. At most two are added
+in a calendar month, whatever became of them. A subject
 once proposed in a sub-topic is never proposed there again, and the claims behind a proposal never
 count for another: so a rejected one does not come back under a second label either.
 
-An approval changes no claim. `tag` of the answer is what the point rests on, `line` the whole
-line for clinical-cme's `maintain.py add-point`. Once that is merged, `file` cuts
+`tag` is what the point rests on: only guidelines the blueprint cites already, spelled as it does. A
+title it does not cite may be private, so it never gets into the line: `uncited` counts the claims
+that rest on one. When none of them is cited the `tag` is empty and there is no `line`, until the
+owner approves with `--tag`, a tag the blueprint has (or "expert review").
+
+An approval changes no claim. It is refused when the sub-topic would then have a sixth point. `line`
+of its answer is the whole line for clinical-cme's `maintain.py add-point`. Once that is merged, `file` cuts
 decision_points.txt from DIR's blueprint and moves the proposal's claims under the new number, with
 those that came since on the same subject. Only a claim's `point` changes: its id, statement,
 standing and signature stay. It can be run at any time; what the blueprint lacks waits.
@@ -62,8 +69,9 @@ TEXT_MAX = 160
 IN_USE = ("checked", "corroborated", "signed")
 TEMPLATES = "plugins/clinical-cme/skills/clinical-cme/templates"
 NO_GUIDELINE = "expert review"  # as the blueprint marks a point no guideline answers
+NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
 TAGS_RE = re.compile(r"\s*\[[^\[\]]*\]\s*$")
-FIELDS = ("id", "subtopic", "subject", "text", "tag", "claims", "proposed", "state")
+FIELDS = ("id", "subtopic", "subject", "text", "tag", "uncited", "claims", "proposed", "state")
 STATES = ("open", "approved", "rejected", "filed")
 
 
@@ -99,7 +107,9 @@ def subject_names(cme):
 
 
 def spoken(text):
-    """A text as its words between spaces, a plural like its singular, to look a name up in."""
+    """A text as its words between spaces, a plural or a possessive like its singular, to look a
+    name up in."""
+    text = re.sub(r"['\u2019]s\b", "", text)
     return " %s " % " ".join(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words(text))
 
 
@@ -210,35 +220,50 @@ def text_problems(text, claims, points=()):
         out.append("no brackets: what it rests on is added after it")
     if text.casefold() in {without_tag(p).casefold() for p in points}:
         out.append("the sub-topic has this point already")
-    numbers = set(re.findall(r"\d+(?:[.,]\d+)*", text))
+    numbers = set(NUMBER_RE.findall(text))
     for c in claims:
-        run = shared_run(text, c["statement"])
-        if run:
+        held = [str(c.get(k) or "") for k in ("statement", "fact", "anchor")]
+        if any(shared_run(text, x) for x in held):
             out.append("%d words in a row of claim %s" % (RUN, c["id"]))
-        if numbers & set(re.findall(r"\d+(?:[.,]\d+)*", c["statement"])):
+        if any(numbers & set(NUMBER_RE.findall(x)) for x in held):
             out.append("a number of claim %s: ask the question, do not answer it" % c["id"])
+        title = spoken(c["source"]["title"])
+        if names_it(text, [title, re.sub(r" (?:19|20)\d\d $", " ", title)]):  # its year or not
+            out.append("it names the source of claim %s" % c["id"])
     return out
 
 
-def rests_on(claims, subs):
-    """The guidelines the claims come from, spelled as the blueprint cites them."""
+def cited_tags(subs):
+    """{a guideline's title, folded as check.py compares titles: its tag in the blueprint}."""
     cited = {}
     for sub in subs.values():
         for p in sub["points"]:
             m = TAGS_RE.search(p)
             for tag in m.group(0).strip(" []").split(";") if m else []:
                 cited.setdefault(check._claim_title({"source": {"title": tag}}), tag.strip())
-    tags = {}
+    return cited
+
+
+def rests_on(claims, subs):
+    """(the guidelines the claims come from, as the blueprint cites them; how many claims come from
+    one it does not cite). A title it does not cite is never given: it may be private, and the line
+    is public."""
+    cited, tags, uncited = cited_tags(subs), {}, 0
     for c in claims:
         if c.get("tier") == 1:
-            title = " ".join(re.sub(r"[\[\];]", " ", c["source"]["title"]).split())
-            tag = cited.get(check._claim_title(c), title)
-            tags[tag] = tags.get(tag, 0) + 1
-    return "; ".join(sorted(tags, key=lambda t: (-tags[t], t))[:3]) or NO_GUIDELINE
+            tag = cited.get(check._claim_title(c))
+            if tag:
+                tags[tag] = tags.get(tag, 0) + 1
+            else:
+                uncited += 1
+    if not tags and not uncited:
+        return NO_GUIDELINE, 0
+    return "; ".join(sorted(tags, key=lambda t: (-tags[t], t))[:3]), uncited
 
 
 def said_of(p):
-    return dict(p, line="%s [%s]" % (p["text"], p["tag"]))
+    """A proposal as it is shown, with its public line once it has a tag."""
+    return dict(p, line="%s [%s]" % (p["text"], p["tag"])) if p["tag"] else dict(p)
 
 
 def cmd_find(args):
@@ -268,13 +293,15 @@ def cmd_add(args):
     wrong = text_problems(args.text, claims, subs[args.subtopic]["points"])
     if wrong:
         raise Stop("the text: " + "; ".join(wrong))
+    tag, uncited = rests_on(claims, subs)
     key = "%s %s" % (args.subtopic, args.subject)
     p = {
         "id": "pp-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:8],
         "subtopic": args.subtopic,
         "subject": args.subject,
         "text": args.text,
-        "tag": rests_on(claims, subs),
+        "tag": tag,
+        "uncited": uncited,
         "claims": [c["id"] for c in claims],
         "proposed": args.today,
         "state": "open",
@@ -295,6 +322,34 @@ def cmd_list(args):
     return dict(counts, proposals=proposals)
 
 
+def public_tag(args):
+    """`--tag` as the blueprint in --cme spells it; Stop when it cites no such guideline."""
+    if not args.cme:
+        raise Stop("--tag needs --cme DIR, to see that the blueprint cites it")
+    cited = dict(cited_tags(blueprint(args.cme)[1]))
+    cited.setdefault(NO_GUIDELINE, NO_GUIDELINE)
+    out = []
+    for tag in args.tag.split(";"):
+        mine = cited.get(check._claim_title({"source": {"title": tag}}))
+        if not mine:
+            raise Stop("the blueprint cites no such guideline: give a tag it has")
+        out.append(mine)
+    return "; ".join(out)
+
+
+def no_sixth(p, proposals):
+    """Stop when the sub-topic's points, with those approved and not filed yet, are the most."""
+    sid = p["subtopic"]
+    waiting = sum(
+        x["subtopic"] == sid and x["state"] == "approved" and x["id"] != p["id"] for x in proposals
+    )
+    if check.load_points().get(sid, 0) + waiting >= MOST_POINTS:
+        raise Stop(
+            "%s has %d points with those approved, the most a sub-topic may have"
+            % (sid, MOST_POINTS)
+        )
+
+
 def decide(args, state):
     must_be_private(ROOT)
     proposals = read_proposals()
@@ -304,6 +359,15 @@ def decide(args, state):
     p = mine[0]
     if p["state"] == "filed":
         raise Stop("%s is a point of the blueprint already" % args.id)
+    if state == "approved":
+        no_sixth(p, proposals)
+        if args.tag is not None:
+            p["tag"] = public_tag(args)
+        if not p["tag"]:
+            raise Stop(
+                "the blueprint cites none of the guidelines behind %s: approve it with --cme DIR "
+                "--tag and a tag the blueprint has" % args.id
+            )
     text = getattr(args, "text", None)
     if text is not None:
         bank = B.read_bank(ROOT, partial=True)[0]
@@ -396,6 +460,9 @@ def main(argv=None):
         if name == "add":
             s.add_argument("--subtopic", required=True)
             s.add_argument("--subject", required=True)
+        if name == "approve":
+            s.add_argument("--cme", metavar="DIR")
+            s.add_argument("--tag")
         if name in ("add", "approve"):
             s.add_argument("--text", required=name == "add")
         if name == "list":

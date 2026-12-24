@@ -63,7 +63,7 @@ class Points(MadeUpBank):
 
     def run_it(self, *argv, **env):
         argv = list(argv)
-        if argv[0] in ("find", "add", "file"):
+        if argv[0] in ("find", "add", "file") or "--tag" in argv:
             argv += ["--cme", self.at("cme")]
         if "--today" not in argv:
             argv += ["--today", "2026-12-24"]
@@ -100,6 +100,11 @@ class Points(MadeUpBank):
             self.bank([about("s-%d" % n, label) for n in (1, 2, 3)])
             self.assertEqual(self.found(), [], label)
 
+    def test_a_withdrawn_claim_of_a_point_covers_nothing_and_a_lapsed_one_does(self):
+        for standing, found in (("withdrawn", [("spring", 3)]), ("lapsed", [])):
+            self.bank(springs(about("n-1", "spring", point=SUB + "#1", standing=standing)))
+            self.assertEqual(self.found(), found, standing)
+
     def test_a_claim_stands_behind_one_subject_only(self):
         both = [about("b-%d" % n, "axle", "spring") for n in (1, 2, 3)]
         self.bank(both + [about("b-4", "spring")])
@@ -124,6 +129,32 @@ class Points(MadeUpBank):
         self.assertEqual(seen["open"], 1)
         self.assertIn("The widget s-1 hums", seen["proposals"][0]["claims"][0]["statement"])
 
+    def test_a_source_the_blueprint_does_not_cite_never_gets_into_the_public_line(self):
+        title = "Widget Hospital internal protocol 2031"
+        inside = {"source": {"title": title, "body": "Widget Hospital", "year": 2031}}
+        self.bank([about("s-%d" % n, "spring", **inside) for n in (1, 2, 3)])
+        for text in ("What the %s asks" % title, "What Widget Hospital's internal protocol asks"):
+            self.assertIn("names the source of claim s-1", self.add(text=text)["error"])
+        out = self.add()["proposal"]
+        self.assertEqual((out["tag"], out["uncited"], "line" in out), ("", 3, False))
+        self.assertNotIn("Hospital", self.read("bank/" + LIST))
+        pid = out["id"]
+        self.assertIn("cites none of the guidelines", self.run_it("approve", pid)["error"])
+        for tag in (title, "Widget Society gears 2030; " + title):
+            said = self.run_it("approve", pid, "--tag", tag)["error"]
+            self.assertIn("cites no such guideline", said)
+            self.assertNotIn("Hospital", said)
+        self.assertEqual(self.run_it("list")["open"], 1)
+        said = self.run_it("approve", pid, "--tag", "widget society Gears 2030")["proposal"]
+        self.assertEqual(said["line"], TEXT + " [Widget Society gears 2030]")
+
+    def test_of_several_sources_the_line_names_those_the_blueprint_cites(self):
+        inside = {"source": {"title": "Widget Hospital protocol", "body": "W", "year": 2031}}
+        self.bank(springs(*[about("h-%d" % n, "spring", **inside) for n in range(4)]))
+        out = self.add()["proposal"]
+        self.assertEqual(out["line"], TEXT + " [Widget Society gears 2030]")
+        self.assertEqual(out["uncited"], 4)
+
     def test_claims_of_no_guideline_make_a_point_of_expert_review(self):
         self.bank([about("s-%d" % n, "spring", tier=3) for n in (1, 2, 3)])
         self.assertEqual(self.add()["proposal"]["tag"], "expert review")
@@ -141,6 +172,11 @@ class Points(MadeUpBank):
         long = "A widget that hums needs oil on its spring every day"
         self.bank([dict(c, statement=long + ".") for c in springs()])
         self.assertIn("8 words in a row", self.add(text="Whether " + long)["error"])
+        for field in ("fact", "anchor"):
+            self.bank([dict(c, **{field: long}) for c in springs()])
+            self.assertIn("8 words in a row", self.add(text="Whether " + long)["error"], field)
+            self.bank([dict(c, **{field: "oil it 44 times"}) for c in springs()])
+            self.assertIn("a number of claim", self.add(text="Whether 44 is it")["error"], field)
         self.assertFalse(os.path.exists(self.at("bank", LIST)))
 
     def test_at_most_two_a_month_whatever_became_of_them(self):
@@ -172,6 +208,50 @@ class Points(MadeUpBank):
         self.put("answers/widget-bank", "false\n")
         self.assertIn("is public", self.add()["error"])
         self.assertFalse(os.path.exists(self.at("bank", LIST)))
+        self.put("answers/widget-bank", "true\n")
+        said = self.add()["proposal"]
+        self.put("answers/widget-bank", "false\n")
+        before = self.read("bank/" + LIST)
+        for what in ("approve", "reject"):
+            self.assertIn("is public", self.run_it(what, said["id"])["error"], what)
+        self.assertEqual(self.read("bank/" + LIST), before)
+        self.put("answers/widget-bank", "true\n")
+        self.run_it("approve", said["id"])
+        self.blueprint(POINTS + [said["line"]])
+        self.put("answers/widget-bank", "false\n")
+        before = [self.read("bank/" + x) for x in (LIST, CLAIMS, "decision_points.txt")]
+        self.assertIn("is public", self.run_it("file")["error"])
+        self.assertEqual(
+            [self.read("bank/" + x) for x in (LIST, CLAIMS, "decision_points.txt")], before
+        )
+
+    def test_a_second_approval_that_would_make_a_sixth_point_is_refused(self):
+        self.blueprint(POINTS + ["Point %s [X 1]" % x for x in "ab"])
+        self.put("bank/decision_points.txt", "%s 4\n" % SUB)
+        self.bank([about("%s-%d" % (x, n), x) for x in ("axle", "coil") for n in (1, 2, 3)])
+        one = self.add("axle", "How an axle is chosen")["proposal"]["id"]
+        two = self.add("coil", "How a coil is chosen")["proposal"]["id"]
+        self.assertTrue(self.run_it("approve", one)["ok"])
+        self.assertIn("the most a sub-topic may have", self.run_it("approve", two)["error"])
+        # his own wording for the first is no second point
+        self.assertTrue(self.run_it("approve", one, "--text", "Which axle to choose")["ok"])
+        self.run_it("reject", one)
+        self.assertTrue(self.run_it("approve", two)["ok"])
+
+    def test_filing_moves_only_claims_in_use_beside_those_proposed(self):
+        said = self.add()["proposal"]
+        self.run_it("approve", said["id"])
+        gone = [
+            about("g-1", "spring", standing="withdrawn"),
+            about("g-2", "spring", standing="lapsed"),
+        ]
+        self.bank(springs(*gone))
+        self.blueprint(POINTS + [said["line"]])
+        self.assertEqual(self.run_it("file")["filed"][said["id"]]["claims"], 3)
+        after = {
+            c["id"]: c["point"] for c in map(json.loads, self.read("bank/" + CLAIMS).splitlines())
+        }
+        self.assertEqual((after["g-1"], after["g-2"], after["s-1"]), (SUB, SUB, SUB + "#3"))
 
     def test_an_approved_point_is_filed_once_the_blueprint_has_it(self):
         signed = about("s-3", "spring", standing="signed", signed="2026-12-02")

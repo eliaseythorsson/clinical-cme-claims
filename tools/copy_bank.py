@@ -218,6 +218,19 @@ def count(entries):
     return dict(out, standings=dict(sorted(standings.items())))
 
 
+def cut_later(there, here):
+    """Whether a decision_points.txt can be a later cut than ours: every sub-topic of ours with as
+    many points or more. An emptied or shortened one is a loss, not the private bank's own."""
+    try:
+        mine, ours = (
+            {s: int(n) for s, n in (x.split() for x in text.splitlines() if x[:1] not in ("", "#"))}
+            for text in (there.decode("utf-8"), here.decode("utf-8"))
+        )
+    except ValueError:
+        return False
+    return all(mine.get(sid, -1) >= n for sid, n in ours.items())
+
+
 def compare(base, there, here):
     """The two banks entry by entry, by what lies in them and not by how it was copied."""
     b, t, h = items(base), items(there), items(here)
@@ -231,7 +244,7 @@ def compare(base, there, here):
             else:
                 found["missing"].append(key)
         elif t[key] != line:
-            if key[1] == CUT and t[key] != b.get(key, t[key]):
+            if key[1] == CUT and t[key] != b.get(key, t[key]) and cut_later(t[key], line):
                 own += 1
             elif b.get(key) == line and key[0] != "files":
                 own += 1

@@ -447,8 +447,9 @@ a claim of its own is taken out of it. Ids, tags and hashes only: never a guidel
 
 In the owner's private bank alone, `proposals/points.jsonl` holds the decision points proposed to him
 (clinical-cme#808; its `docs/tasks/point-proposals.md`), one a line: `id`, `subtopic`, `subject` (the
-label the claims share), `text` (what is to be decided), `tag` (what it rests on), `claims` (the ids
-behind it), `proposed` (the day), `state` (`open`, `approved`, `rejected` or `filed`), and once he has
+label the claims share), `text` (what is to be decided), `tag` (what it rests on: only what the
+blueprint cites already, empty when it cites none of it), `uncited` (how many of its claims rest on a
+guideline the blueprint does not cite), `claims` (the ids behind it), `proposed` (the day), `state` (`open`, `approved`, `rejected` or `filed`), and once he has
 answered `decided`, and once filed `point`. `tools/point_proposals.py` writes it and nothing else
 does. A rejected line stays: it is what keeps the proposal from coming back. The check does not read
 this folder, no round does, and it is in no bundle. The tool refuses to write in a repository that
