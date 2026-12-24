@@ -229,7 +229,9 @@ def plan(root=B.ROOT, points=None):
     for rel, sub, text in _files(root, check.BANK_READINGS_FOLDER):
         if sub not in kept:
             continue  # readings with no claims file: the file's fault, left for the check
-        _, problems = check.read_readings_file(text, points=points, point=sub, claims=kept[sub])
+        _, problems = check.read_readings_file(
+            text, points=points, point=sub, claims=kept[sub], own=True
+        )
         refused = _refused(problems)
         pieces = text.splitlines(keepends=True)
         lines = {}

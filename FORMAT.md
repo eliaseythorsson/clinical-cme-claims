@@ -109,7 +109,22 @@ line, each of a claim in `claims/<DOMAIN>/<sub-topic>.jsonl`.
 | `verdict` | `agree` or `disagree` |
 | `says` | Only when it disagrees, and then required: what it read there, in its own words, plain text, at most 500 characters |
 
+| `exact` | The bank's own, only on a reading that agrees with a claim from the library (`origin` `library`): the mark of the whole-library run (below), 32 lowercase hex digits |
+
 A round reads a claim once, and the round that wrote a claim (its `round`) does not read it.
+
+**The mark of the whole-library run** (clinical-cme#840). Each dose and threshold of that run was
+read against its page by its writer and by two reviewers, blind to each other, on its final wording.
+The run's filing (`whole_pass/filing.py` in clinical-cme) marks the readings of two such reviewers
+with a digest of what the claim then said: its `kind`, `statement`, `source`, `locator`, `url` and
+`fulltext_url` (`claim_exact` in the engine module). A round takes two marked readings, of two
+different `round`s and of exactly the claim as it stands, for the two separate readings a dose needs
+for a key or a card. It ends with a change of any of those fields, an edit, a reading that disagrees,
+a dispute, a lapse or a withdrawal; the marked lines stay as a record and count as ordinary readings.
+No other way brings one in: a submission, the inbox and an audit's readings file are refused a
+reading that has it, and no tool here writes one. The check asks only for its form: a mark whose
+digest is not that of the claim is worth nothing, and is no fault. It cannot tell who pushed a line:
+whoever may push to the bank can write one, as with a signature.
 
 ## The bundle
 
@@ -120,7 +135,8 @@ branch `bundle`, which the workflow `bundle` replaces each time `main` changes:
 
 Gzip, one JSON object a line: a header (`kind` `claims_bundle`, `v` 1, `commit`, `date`, how many
 `claims` and `readings`, and the `sha256` of every byte after the header's line), then every claim
-in the order of the files, without its `history` and `comments`, then every reading. The same bank
+in the order of the files, without its `history` and `comments`, then every reading (of a claim with
+a `history`, without `exact`). The same bank
 gives the same bytes. A bank with a line the check refuses is not bundled, and the copy published
 before stays. Nothing under `candidates/`, `quarantine/` or `empty/` is in it. The same workflow
 runs clinical-cme's search benchmark on it.

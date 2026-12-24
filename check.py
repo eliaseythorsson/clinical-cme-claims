@@ -25,8 +25,9 @@ twice (in one file, or in two of the files checked: the tools find a claim by it
 clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
 (readings/<DOMAIN>/<sub-topic>.jsonl, or a submission's) must read a claim of the bank's file of
 its sub-topic, name its round as an anonymous hash, not be by the round that wrote the claim, come
-once a round, and say what it read when it disagrees. A submission over 1 MB, or one that takes
-its submitter past 300 claims and readings in a day, is refused whole. An entry of the record of
+once a round, and say what it read when it disagrees; only one in the bank's own file, that agrees
+with a claim from the library, may hold the whole-library run's mark (`exact`). A submission over
+1 MB, or one that takes its submitter past 300 claims and readings in a day, is refused whole. An entry of the record of
 points a passage pass left empty (empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have
 exactly its four fields, a numbered decision point of the file's sub-topic once, a date not after
 today (UTC), tries 1 or more, and sources: each tag as plain text with its file's hash (16 hex) or
@@ -1016,9 +1017,18 @@ def read_bank_file(text, points=None, point=None, submission=False):
 # per sub-topic: readings/<DOMAIN>/<sub-topic>.jsonl, one reading a line, each of a claim in the
 # sub-topic's claims file. A round reads a claim once; the round that wrote a claim does not
 # read it.
+#
+# CLAIM_READING_MARK (#840) says that the reader was one of the two reviewers of the whole-library
+# run who, blind to each other, called exactly this wording right on its page. It holds a digest of
+# what the claim then said (claim_exact, below), so it is worth nothing for any other wording. The
+# bank's own: only the run's filing (whole_pass/filing.py) writes it, and claim_reading_problems
+# refuses it unless its caller reads the bank's own files (`own`). A submission, an audit's readings
+# and `claims_reduce` are therefore refused one, without having to ask.
 
 CLAIM_READING_FIELDS = ("claim", "point", "round", "date", "verdict")
 CLAIM_READING_OPTIONAL = ("says",)
+CLAIM_READING_MARK = "exact"
+CLAIM_MARK_RE = re.compile(r"^[0-9a-f]{32}\Z")
 CLAIM_VERDICTS = ("agree", "disagree")
 BANK_READINGS_FOLDER = "readings"
 
@@ -1029,16 +1039,31 @@ def bank_readings_path(point):
     return BANK_READINGS_FOLDER + bank_path(point)[len(BANK_FOLDER) :]
 
 
-def claim_reading_problems(reading, points=None, claim=None):
+def claim_reading_problems(reading, points=None, claim=None, own=False):
     """What is wrong with one reading, as a list of lines (empty when nothing is). `points` as in
     `claim_problems`; `claim`: the claim it reads, when known (its id and sub-topic must match,
-    and the round that wrote it does not read it)."""
+    and the round that wrote it does not read it). `own`: it stands in the bank's own file, the
+    one place where it may hold CLAIM_READING_MARK."""
     if not isinstance(reading, dict):
         return ["a reading is a JSON object"]
     out = []
-    unknown = sorted(set(reading) - set(CLAIM_READING_FIELDS) - set(CLAIM_READING_OPTIONAL))
+    known = CLAIM_READING_FIELDS + CLAIM_READING_OPTIONAL + (CLAIM_READING_MARK,)
+    unknown = sorted(set(reading) - set(known))
     if unknown:
         out.append("fields not in the format: %s" % ", ".join(unknown))
+    if CLAIM_READING_MARK in reading:
+        mark = reading[CLAIM_READING_MARK]
+        if not own:
+            out.append(
+                "%s: the bank's own, written by the whole-library run's filing alone"
+                % CLAIM_READING_MARK
+            )
+        elif not (isinstance(mark, str) and CLAIM_MARK_RE.match(mark)):
+            out.append("%s: 32 hex digits" % CLAIM_READING_MARK)
+        elif reading.get("verdict") != "agree":
+            out.append("%s: only on a reading that agrees" % CLAIM_READING_MARK)
+        elif isinstance(claim, dict) and claim.get("origin") != "library":
+            out.append("%s: only on a claim from the library" % CLAIM_READING_MARK)
     missing = [f for f in CLAIM_READING_FIELDS if f not in reading]
     if missing:
         out.append("missing: %s" % ", ".join(missing))
@@ -1088,15 +1113,17 @@ def claim_reading_problems(reading, points=None, claim=None):
 
 def claim_reading_line(reading):
     """A reading as its line in a readings file: its fields in the format's order."""
-    keys = [k for k in CLAIM_READING_FIELDS + CLAIM_READING_OPTIONAL if k in reading]
+    fields = CLAIM_READING_FIELDS + CLAIM_READING_OPTIONAL + (CLAIM_READING_MARK,)
+    keys = [k for k in fields if k in reading]
     return json.dumps({k: reading[k] for k in keys}, ensure_ascii=False)
 
 
-def read_readings_file(text, points=None, point=None, claims=None):
+def read_readings_file(text, points=None, point=None, claims=None, own=False):
     """(readings, problems) of a readings file's or a submission's text. `point`: the file's own
     sub-topic, which every reading's point must name; `points` as in `claim_problems`; `claims`:
     {id: claim} of the claims the readings may read (the sub-topic's claims file), or None to skip
-    that check. Each problem is a line "line N: …"; a reading with any problem is left out."""
+    that check; `own`: the bank's own file, as in `claim_reading_problems`. Each problem is a line
+    "line N: …"; a reading with any problem is left out."""
     readings, problems, seen = [], [], set()
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -1106,7 +1133,7 @@ def read_readings_file(text, points=None, point=None, claims=None):
         except ValueError as e:
             problems.append("line %d: not JSON (%s)" % (n, e))
             continue
-        found = claim_reading_problems(reading, points=points)
+        found = claim_reading_problems(reading, points=points, own=own)
         if isinstance(reading, dict) and not found:
             mine, cid = reading["point"], reading["claim"]
             if point is not None and claim_subtopic(mine) != point:
@@ -1117,7 +1144,7 @@ def read_readings_file(text, points=None, point=None, claims=None):
                         "claim %s is not in the bank file of %s" % (cid, claim_subtopic(mine))
                     )
                 else:
-                    found.extend(claim_reading_problems(reading, claim=claims[cid]))
+                    found.extend(claim_reading_problems(reading, claim=claims[cid], own=own))
             key = (claim_subtopic(mine), cid, reading["round"])
             if key in seen:
                 found.append("round %s reads claim %s twice" % (reading["round"], cid))
@@ -1251,7 +1278,8 @@ def claim_disputed_problems(entry, points=None):
 # "done" or "refused", "text"}…] newest first, "changed": [ids the last action changed], "n":
 # submissions so far}. A record is a claim with the private fields CLAIM_PRIVATE: the round that
 # wrote it (`by`), the rounds whose readings agree (`corroborated_by`), every reading counted
-# ({"who", "verdict", "says" when it disagrees, "date" when given}, in order), an open dispute,
+# ({"who", "verdict", "says" when it disagrees, "date" when given, and the bank's own
+# CLAIM_READING_MARK when its file has it}, in order), an open dispute,
 # whether a signed claim is marked for a second look, how many readings came before its latest
 # signature (`signed_at`) and whether it was demoted from signed. They never go into a bank file
 # (`claim_line` drops them).
@@ -1339,6 +1367,8 @@ def _claim_reading_entry(who, reading):
         entry["says"] = reading.get("says")
     if reading.get("date"):
         entry["date"] = reading["date"]
+    if reading.get(CLAIM_READING_MARK):
+        entry[CLAIM_READING_MARK] = reading[CLAIM_READING_MARK]
     return entry
 
 
@@ -1934,7 +1964,7 @@ def bank_readings(root, subtopic, points=None):
     path = os.path.join(root, *bank_readings_path(subtopic).split("/"))
     try:
         with open(path, encoding="utf-8") as fh:
-            return read_readings_file(fh.read(), points=points, point=subtopic)[0]
+            return read_readings_file(fh.read(), points=points, point=subtopic, own=True)[0]
     except (OSError, UnicodeDecodeError):
         return []
 
@@ -2018,7 +2048,9 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             if claims is None:
                 problems.append("%s: no claims file %s for its readings" % (path, bank_path(point)))
                 continue
-            found_items, found = read_readings_file(text, points=points, point=point, claims=claims)
+            found_items, found = read_readings_file(
+                text, points=points, point=point, claims=claims, own=True
+            )
             mine, theirs = list(claims.values()), found_items
         count += len(found_items)
         problems.extend("%s:%s" % (path, p[len("line ") :]) for p in found)
