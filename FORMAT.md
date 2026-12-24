@@ -337,7 +337,7 @@ takes the place of a tier 1 claim of its kind, so the size and the share of dose
 `pairs` lists claims that may state the same fact from two independent sources and that nobody has judged
 ("Two sources", above). It judges nothing: a reader who agrees with the first against its page, and finds
 that the other states the same fact, writes `same_as` in that reading. Only claims that name their
-authors and what they rest on can be paired; `without_authors` counts the others.
+authors, an id of their own and what they rest on, and that give the same figures, can be paired; `without_authors` counts the others.
 
 `rates` prints how often a later reader disagreed, by kind of claim, and writes nothing. It counts
 claims, not readings: of the claims with a reading, those with at least one that disagrees, with the

@@ -50,8 +50,8 @@ show apart, is refused and nothing is written. Exit 0 when the bank checks clean
 1 when it does not, 2 for a readings file that cannot be read or a bank that is not clean.
 
 `pairs` lists claims that may state the same fact from two independent sources, for a reader to
-judge (clinical-cme#796): both in use, their documents shown to be independent
-(check.claim_not_independent), not judged yet, and with the same `fact` label, or of one sub-topic
+judge (clinical-cme#796): both in use, their figures the same and their documents shown to be
+independent (check.claim_no_second_source), not judged yet, and with the same `fact` label, or of one sub-topic
 and kind with most of their words in common. At most `--n`, those with a tier 3 claim first, since
 those gain by it. It judges nothing: a reader who agrees with `claim` against its page and finds
 that `other` states the same fact says so in the reading (`same_as`). FILE holds them, each
@@ -427,7 +427,7 @@ def pairs(root=B.ROOT, n=5, points=None):
             for b in rows[i + 1 :]:
                 if any(e["claim"] == b["id"] for e in a.get("same_fact") or []):
                     continue
-                if alike(a, b) and check.claim_not_independent(a, b) is None:
+                if alike(a, b) and check.claim_no_second_source(a, b) is None:
                     # the claim that gains is read: the one of the higher tier number
                     one, two = sorted((a, b), key=lambda c: (-c["tier"], str(c["point"]), c["id"]))
                     found[(one["id"], two["id"])] = (one, two)

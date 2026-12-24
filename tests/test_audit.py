@@ -573,6 +573,8 @@ class Pairs(Base):
         a = self.paper("a", "Berg A")
         for other in (
             self.paper("b", "Berg A"),  # one author
+            self.paper("b", "Dahl C", ids=None),  # not shown to be another document
+            self.paper("b", "Dahl C", statement=a["statement"][:-1] + " 5 times."),  # a figure
             self.paper("b", "Dahl C", standing="contested"),
             self.paper("b", "Dahl C", statement="Sprockets need oil before winter comes."),
         ):
