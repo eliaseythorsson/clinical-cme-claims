@@ -444,9 +444,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             if cid in set_aside:
                 reasons.append(Q.SET_ASIDE_WHY % ("claim", cid, set_aside[cid]))
                 continue
-            bank = check.claims_reduce(
-                bank, {"type": "submit", "who": rnd, "claim": claim}, points=points
-            )
+            bank = B.reduce(bank, {"type": "submit", "who": rnd, "claim": claim}, points=points)
             if bank["changed"]:
                 got["claims"] += 1
                 if off:  # only what is written as a label is: the rest is a submitter's own text
@@ -481,7 +479,7 @@ def merge(dump, root=B.ROOT, resolver=B.resolve, points=None, at=None):
             if any(x["who"] == reading["round"] for x in record["readings"]):
                 got["dropped_readings"] += 1  # a round's second reading of a claim
                 continue
-            bank = check.claims_reduce(bank, {"type": "read", "reading": reading}, points=points)
+            bank = B.reduce(bank, {"type": "read", "reading": reading}, points=points)
             if not bank["changed"]:
                 reasons.append("reading of %s: %s" % (cid, bank["log"][0]["text"]))
                 continue
@@ -834,7 +832,7 @@ def _signature(bank, data, points, resolver, cache, run_at):
         step.setdefault("at", at)
         step.update(who=OWNER, id=record["id"])
         before = bank
-        bank = check.claims_reduce(bank, step, clinicians=(OWNER,), points=points)
+        bank = B.reduce(bank, step, clinicians=(OWNER,), points=points)
         if not bank["changed"]:
             return before, "signature of %s: %s" % (cid, bank["log"][0]["text"]), None
     return bank, None, sub

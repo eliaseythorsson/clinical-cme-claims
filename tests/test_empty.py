@@ -4,9 +4,7 @@ empty/<DOMAIN>/<sub-topic>.jsonl, one point a line, which clinical-cme's `passag
 select` reads to leave such a point for eight weeks or until a document of its sources changes.
 check.py refuses each bad case. Run: python3 -m unittest discover -s tests"""
 
-import contextlib
 import datetime
-import io
 import json
 import os
 import shutil
@@ -15,7 +13,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+
+import whole_bank  # noqa: E402 -- beside this file
 
 import check  # noqa: E402 -- check.py sits at the repository's root, above tests/
 
@@ -137,11 +137,12 @@ class TheRecord(unittest.TestCase):
     def test_the_command_line_checks_the_record_with_the_bank(self):
         here = os.path.dirname(HERE)
         folders = [os.path.join(here, f) for f in ("claims", "readings", "empty")]
-        want = sum(check.check([f])[1] for f in folders if os.path.isdir(f))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(check.main([]), 0)
+        want = 0
+        for path in check.bank_files([f for f in folders if os.path.isdir(f)]):
+            with open(path, encoding="utf-8") as fh:
+                want += sum(1 for line in fh if line.strip())
+        code, out = whole_bank.checked()
+        self.assertEqual(code, 0)
         self.assertTrue(
-            out.getvalue().startswith("%d claims, readings and points left empty read" % want),
-            out.getvalue(),
+            out.startswith("%d claims, readings and points left empty read" % want), out
         )

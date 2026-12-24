@@ -42,8 +42,9 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
   in doubt, read again first (FORMAT.md, "Candidates")
 - `successors.json`: the newer editions the owner has confirmed, old tag and new tag, added only
   in a session with him (clinical-cme#517)
-- `tools/build_queue.py`: the signing page's queue, the claims waiting for a physician, most used
-  first (clinical-cme#427); `python3 tools/build_queue.py --out queue.json`
+- `tools/build_queue.py`: the signing page's queue, the 400 most useful of the claims waiting for a
+  physician (contested, then a round's own, then most used, then a fair spread) and how many wait in all
+  (clinical-cme#427); `python3 tools/build_queue.py --out queue.json`
 - `tools/comment_review_prompt.md`: the owner's private review of his comments on the signing
   page, which drafts suggested edits there for him to accept or reject (clinical-cme#436); it
   never writes to the bank; it reads guideline text from the private `cme-library` and runs as a step of the weekly claims task (clinical-cme#459). `tools/suggest_check.py` checks a drafted edit with `check.py`'s rules

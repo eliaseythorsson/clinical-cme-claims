@@ -256,6 +256,31 @@ finding stays; one that fails is dropped. A disputed entry leaves the file
 once its claim is read again on or after the entry's date by the audit (`R`), by another round's
 disagreeing reading, or by a signature: an ordinary round's agreeing reading leaves it waiting.
 
+## The signing page's queue
+
+Many more claims wait for a physician than one reads, and the page loads its queue whole. So
+`tools/build_queue.py` writes at most 400 claims (about 350 KB) to `data/queue.json`: the contested
+first (at most half while others wait; of them those named by `--keep`, then those demoted from
+signed), then the claims with a suggested edit open on the page (`--keep`), then those a round wrote
+itself, the newest first, since a card may wait for them (at most a quarter), then the most used (at
+most a quarter), then a fair spread over domains, sub-topics and
+kinds, the sub-topics with the fewest signed claims first. A claim that is signed makes room for the
+next. `count` is how many wait in all, `shown` how many the file holds, `waiting` the count by
+reason. A claim outside the queue waits as before: nothing about it changes, and it can be signed on
+its card in the owner's deck.
+
+## How large the bank may grow
+
+Tried on 150,000 invented claims (2026-12-23; 84 MB of lines, 3,570 in the largest sub-topic),
+processor time on a shared two-core machine: `check.py` 11 seconds, all tests 45, a merge of 960
+claims, 480 readings and 300 signatures 27, the demote 24, a lapse of 20 guidelines 29, with less
+than 800 MB of memory. All of it grows in step with the claims, so the required checks would pass
+three minutes near a million. The repository packs to 18 MB. The largest claims file is 2 MB, far
+from the 50 MB GitHub warns at; a round fetches one such file, and one of readings, for each
+sub-topic it plans. What does not grow is reading: the audit reads 50 claims a week and one
+physician signs some hundreds, so most claims stay `checked`, taught but not keyed or carded until
+a round reads them again.
+
 ## The nightly merge and the weekly demote
 
 The owner's scheduled tasks run them (`tools/nightly_prompt.md`, `tools/weekly_prompt.md`), each
@@ -426,6 +451,7 @@ never lapse. A withdrawn or lapsed claim, and a claim from the successor, stay a
 successor record, no lapse. The format's own transition (`new_edition`) does the change, one
 sub-topic at a time. A bank with a line the check refuses is refused before anything is written
 (the shared read's guard, above).
+It prints the first 100 ids it lapsed (`lapsed`) and counts them all (`lapsed_count`, `by_tag`).
 `--date` is the day of the run, printed in the report only: the format has no lapse date (a
 claim's `checked` stays the day it was checked; the commit dates the lapse). `--dry-run` writes
 nothing.

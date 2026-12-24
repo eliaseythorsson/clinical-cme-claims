@@ -118,6 +118,55 @@ class Bank(unittest.TestCase):
         self.assertEqual(out["problems"], [])
 
 
+class ReduceOne(Bank):
+    """The reducer run on one claim (B.reduce) gives what it gives on the whole bank, for every
+    action the merge takes; on a bank of 150,000 the whole one took a tenth of a second an entry."""
+
+    def test_it_is_the_reducer_on_the_whole_bank(self):
+        rows = [claim("b%d" % n, fact="tuning") for n in range(5)]
+        rows.append(claim("s", standing="signed", signed="2026-12-01"))
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        bank, _, _ = B.read_bank(self.root)
+        whole = {k: v for k, v in bank.items() if k != "at"}
+        by = {"who": "owner", "at": AT}
+        new = {k: v for k, v in claim("n1").items() if k != "standing"}
+        actions = [
+            {"type": "submit", "who": R1, "claim": new},
+            {"type": "submit", "who": R1, "claim": claim("b1")},  # in the bank already
+            {"type": "submit", "who": R1, "claim": claim("n2", kind="rumour")},
+            {"type": "read", "reading": reading("n1", R2)},
+            {"type": "read", "reading": reading("b1", R2, "disagree")},
+            {"type": "read", "reading": reading("b1", R2)},  # a round reads once
+            {"type": "read", "reading": reading("gone", R2)},
+            dict(by, type="review", id="b2", agree=True, date="2026-12-15"),
+            dict(by, type="review", id="b3", agree=False, date="2026-12-15"),
+            dict(by, type="dispute", id="s"),
+            dict(by, type="edit", id="b4", fields={"locator": "Section 9"}, sign=True),
+            dict(by, type="comment", id="b2", note="See the table."),
+            dict(by, type="comment", id="gone", note="See the table."),
+        ]
+        for action in actions:
+            before = json.dumps(bank["claims"])
+            after = B.reduce(bank, action, clinicians=("owner",), points=check.load_points())
+            self.assertEqual(json.dumps(bank["claims"]), before)  # the bank given is not changed
+            whole = check.claims_reduce(
+                whole, action, clinicians=("owner",), points=check.load_points()
+            )
+            self.assertEqual(after["claims"], whole["claims"], action)
+            self.assertEqual(after["changed"], whole["changed"], action)
+            self.assertEqual(after["log"][0], whole["log"][0], action)
+            bank = after
+
+    def test_a_claim_of_a_submission_taken_back_is_not_found(self):
+        bank, _, _ = B.read_bank(self.root)
+        points = check.load_points()
+        after = B.reduce(bank, {"type": "submit", "who": R1, "claim": claim("n1")}, points=points)
+        self.assertEqual(B.find(after, "n1")["id"], "n1")
+        self.assertIsNone(B.find(bank, "n1"))  # what the merge goes back to
+        again = B.reduce(bank, {"type": "submit", "who": R1, "claim": claim("n2")}, points=points)
+        self.assertEqual((B.find(again, "n1"), B.find(again, "n2")["id"]), (None, "n2"))
+
+
 class WriteBank(Bank):
     def test_a_readings_file_without_a_last_line_end_keeps_its_lines_apart(self):
         # a reading appended to a file whose last line has no line end joined the two (#700)

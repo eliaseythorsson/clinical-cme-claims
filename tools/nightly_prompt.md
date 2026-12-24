@@ -136,7 +136,11 @@ are and let `tools/merge_inbox.py` decide.
     version and write once more; refused again: say so in step 13 (the next run merges those entries
     again).
 12. Republish the signing page's queue: `git pull` on main, then, if `tools/build_queue.py` exists,
-    `python3 tools/build_queue.py --merged-through <RUN_AT> > ../queue.json` and publish it to the
+    `db_list` the signing page's `suggestions` (every page) and write the `claim` of each whose
+    `status` is `open` to `../keep.json`, a JSON list of ids (none, or the list fails: `[]`; read
+    nothing else of them), and
+    `python3 tools/build_queue.py --merged-through <RUN_AT> --keep ../keep.json > ../queue.json`,
+    which holds at most 400 claims and counts all that wait (`count`), and publish it to the
     signing page with `publish_files` (patch mode, the file as `data/queue.json` only, base
     version from `get_artifact`).
 13. Stop. Report in three lines: submissions and signatures read, merged (claims, readings,

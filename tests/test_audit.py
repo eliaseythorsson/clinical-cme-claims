@@ -8,7 +8,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -684,6 +683,21 @@ class Lapse(Base):
         self.assertEqual((code, len(json.loads(out)["lapsed"])), (0, 4))
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_guideline_with_hundreds_of_claims_lapses_whole_and_prints_the_first_ids(self):
+        rows = [claim("many-%03d" % n, "recommendation") for n in range(250)]
+        self.write("claims/RHEUM/RHEUM-01b.jsonl", rows)
+        code, text = self.lapse()
+        out = json.loads(text)
+        self.assertEqual((code, out["lapsed_count"], sum(out["by_tag"].values())), (0, 250, 250))
+        self.assertEqual(out["lapsed"], ["many-%03d" % n for n in range(audit.LAPSED_SHOWN)])
+        self.assertEqual(set(self.standings().values()), {"lapsed"})
+
+    def test_a_claim_from_the_successor_stays_when_both_tags_read_the_same(self):
+        before = self.snapshot()
+        out = audit.lapse(self.root, {"x": (OLD, OLD.upper())}, date="2026-12-14")
+        self.assertEqual((out["lapsed"], out["by_tag"]), ([], {}))
+        self.assertEqual(self.snapshot(), before)
+
     def test_no_successor_no_lapse(self):
         self.successors({"Some other tag 1999": NEW})
         before = self.snapshot()
@@ -855,7 +869,10 @@ class Lapse(Base):
 
     def test_the_file_this_bank_ships_reads(self):
         found = audit.read_successors(os.path.join(ROOT, audit.SUCCESSORS_FILE))
-        titles = {check._claim_title(c) for c in audit.B.read_bank(ROOT)[0]["claims"]}
+        titles = set()
+        for path in check.bank_files([os.path.join(ROOT, check.BANK_FOLDER)]):
+            with open(path, encoding="utf-8") as fh:
+                titles |= {check._claim_title(json.loads(line)) for line in fh if line.strip()}
         # a confirmed row names a source the bank holds or held: a typo would lapse nothing
         self.assertEqual([t for k, (t, _) in found.items() if k not in titles], [])
 
@@ -865,8 +882,6 @@ class Lapse(Base):
             [os.path.join(self.root, "claims")], points=check.load_points(), root=self.root
         )
         self.assertEqual(problems, [])
-        script = os.path.join(ROOT, "check.py")
-        self.assertEqual(subprocess.run([sys.executable, script], cwd=ROOT).returncode, 0)
 
     def test_every_file_that_holds_the_tag_lapses_in_one_pass(self):
         # clinical-cme#689: the transition runs once over the bank, not one sub-topic at a time
@@ -1070,6 +1085,14 @@ class File(Base):
         code, out = self.file()  # a second run finds nothing
         self.assertEqual((code, out["applied"], out["written"]), (0, 0, []))
         self.assertEqual(self.snapshot(), before)
+
+    def test_all_the_held_readings_of_a_claim_are_applied_not_the_last_alone(self):
+        held = [reading("c1", verdict="disagree"), reading("c1", R2), reading("c2", R2)]
+        self.write("readings/RHEUM/RHEUM-01b.jsonl", held)
+        code, out = self.file()
+        self.assertEqual((code, out["applied"]), (0, 2))
+        self.assertEqual((out["contested"], out["corroborated"]), (["c1"], ["c2"]))
+        self.assertEqual(self.standings()["c3"], "checked")  # none of its own: as it was
 
     def test_held_readings_are_applied_before_the_new_ones(self):
         self.write("readings/RHEUM/RHEUM-01b.jsonl", [reading("c1")])
