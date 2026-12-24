@@ -213,7 +213,7 @@ def file_verdicts(
             done.discard(fid)
             continue
         before = bank
-        bank = check.claims_reduce(
+        bank = B.reduce(
             bank, {"type": "submit", "who": claim.get("round"), "claim": claim}, points=points
         )
         if not bank["changed"]:

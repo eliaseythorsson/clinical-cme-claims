@@ -1372,7 +1372,7 @@ def bank_from_files(claims, readings=()):
             r["corroborated_by"].append(who)
         if r.get("signed") and str(reading.get("date")) <= r["signed"]:
             r["signed_at"] = len(r["readings"])
-    return new_bank(records)
+    return {**new_bank(), "claims": records}  # each made fresh above: not copied again
 
 
 def _claim_reading_entry(who, reading):
@@ -1397,12 +1397,14 @@ def _bank_refuse(bank, text):
     return {**bank, "changed": [], "log": log}
 
 
-def _bank_put(bank, cid, **patch):
-    """The bank with `patch` on claim `cid`. A claim that is no longer signed or contested loses the
-    date of its signature with that standing: the entry check takes `signed` on no other."""
+def _bank_put(bank, ids, **patch):
+    """The bank with `patch` on claim `ids`, or on each of a list of them. A claim that is no longer
+    signed or contested loses the date of its signature with that standing: the entry check takes
+    `signed` on no other."""
+    ids = {ids} if isinstance(ids, str) else set(ids)
     claims = []
     for c in bank["claims"]:
-        if c["id"] == cid:
+        if c["id"] in ids:
             c = {**c, **patch}
             if c["standing"] not in CLAIM_SIGNED_STANDINGS:
                 c.pop("signed", None)
@@ -1673,8 +1675,7 @@ def claims_reduce(bank, action, clinicians=(), points=None):
                 [],
                 "A new edition of %s appeared. No claim depended on it." % action["source"],
             )
-        for cid in hit:
-            bank = _bank_put(bank, cid, standing="lapsed")
+        bank = _bank_put(bank, hit, standing="lapsed")
         return _bank_done(
             bank,
             hit,
@@ -1684,8 +1685,7 @@ def claims_reduce(bank, action, clinicians=(), points=None):
 
     if kind == "demote":
         hit = [x["id"] for x in bank["claims"] if claim_demote_due(x)]
-        for cid in hit:
-            bank = _bank_put(bank, cid, standing="contested", demoted=True, reread=False)
+        bank = _bank_put(bank, hit, standing="contested", demoted=True, reread=False)
         if not hit:
             return _bank_done(bank, [], "The weekly demote rule took no signed claim.")
         return _bank_done(
@@ -1803,9 +1803,10 @@ def claim_counted_readings(claim, readings):
     edits = [str(h.get("at"))[:10] for h in claim.get("history") or [] if isinstance(h, dict)]
     since = max(edits) if edits else ""
     out, seen = [], set()
-    for r in sorted(readings, key=lambda x: str(x.get("date"))):
+    mine = [r for r in readings if r.get("claim") == claim.get("id")]
+    for r in sorted(mine, key=lambda x: str(x.get("date"))):
         who = r.get("round")
-        if r.get("claim") != claim.get("id") or who in seen:
+        if who in seen:
             continue
         if claim.get("round") is not None and who == claim.get("round"):
             continue
@@ -1829,12 +1830,21 @@ def claim_standing_due(claim, readings):
     return None
 
 
+def readings_by_claim(readings):
+    """{claim id: its readings, in their order}: a sub-topic may hold thousands of claims, and
+    a claim's standing is judged by its own readings alone."""
+    out = {}
+    for r in readings:
+        out.setdefault(r.get("claim"), []).append(r)
+    return out
+
+
 def standing_problems(claims, readings):
     """One line a claim of `claims` (a sub-topic's, in file order) whose standing does not agree
     with its readings: ids and standings only."""
-    out = []
+    out, by_claim = [], readings_by_claim(readings)
     for c in claims:
-        due = claim_standing_due(c, readings)
+        due = claim_standing_due(c, by_claim.get(c.get("id"), ()))
         if due:
             out.append(
                 "claim %s is %s and its readings make it %s (apply them: tools/audit.py file)"
@@ -2092,7 +2102,12 @@ def check(paths, submission=False, points=None, root=HERE, readings=(), today=0,
             found_items, found = read_bank_file(
                 text, points=points, point=point, subjects=load_subjects()
             )
-            mine, theirs = found_items, bank_readings(root, point, points)
+            mine = found_items
+            if os.path.realpath(path) == os.path.realpath(
+                os.path.join(root, *bank_path(point).split("/"))
+            ):
+                cache[point] = {c["id"]: c for c in found_items}  # its readings file asks for them
+            theirs = bank_readings(root, point, points) if standings and point not in judged else ()
             # an id is one claim's in the whole bank: `claims_reduce` and the tools find and
             # patch a claim by its id alone (clinical-cme#689); a file is the file it is, not its
             # path's spelling, so one folder given twice holds no id twice
