@@ -65,7 +65,7 @@ merge of the inbox takes every label off a submitted claim (`LABELS_TAKEN` in
 | `same_fact` | Optional, the bank's own: the claims that a reader judged to state the same fact, each `{"claim", "point", "round", "date", "counts"}`: the other claim, the reading that judged it, and whether the two corroborated each other when both were last looked at (a note: `claim_uses` works it out from the two claims); never in a submission |
 | `endorsed` | Optional, the bank's own: `true` when a physician chose the document for the library; never in a submission |
 | `signed` | Optional: the date of its latest signature, `YYYY-MM-DD`, on a signed claim or one demoted from signed to contested; never in a submission |
-| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
+| `history` | Optional, the bank's own: the claim's earlier versions, oldest first, each `{"at", "statement", "source", "locator", "url", "fulltext_url"}` as they were before a physician's edit, or a correction against the page (below), replaced them (`at`: when). Each passes the same checks as a claim's fields; never in a submission |
 | `subjects` | Optional: what the claim is about, one to six labels of the subject list, none twice, by which a search over the whole bank finds it (clinical-cme#802); a label not on the list is refused in a bank file, and taken off a submitted claim. A claim without it reads as before. Labels change no statement, standing, signature or id |
 | `comments` | Optional, the bank's own: physicians' public notes on the claim, oldest first, each `{"at", "note"}` (plain text, at most 500 characters); shown on the signing page, never in a round; never in a submission |
 
@@ -105,6 +105,11 @@ the bank before it or in the same run. Of such readings the merge files none tha
 one already on file out of `readings/`, and lets one that disagrees make the claim `contested`
 (clinical-cme#700). A physician's dispute is written as
 `contested`, without `signed`, until the claim is signed again.
+
+**A correction against the page.** A claim found to say something else than its page is corrected in
+a pull request, read by a second reader: the claim keeps its id, its earlier version goes on its
+`history` as an edit's does, and it reads as `checked`. A signed claim is never corrected so: it
+waits for a physician, on the signing page.
 
 A submission enters as `checked` at most; only the job that merges submissions, and a physician's
 signature, raise a standing. A signature is not final: a weekly job demotes a signed claim to
