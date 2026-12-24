@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 """check.py's rules are a copy of the engine module that is their source of truth,
 cme_engine/claims_format.py in eliaseythorsson/clinical-cme; decision_points.txt is cut from its
-default blueprint. Set CLINICAL_CME to a checkout of
+default blueprint, subjects.txt from its subject list. Set CLINICAL_CME to a checkout of
 clinical-cme to compare them (the workflow does); without it, or before the module is in that
 checkout, these tests are skipped."""
 
+import glob
 import json
 import os
 import subprocess
@@ -52,7 +53,19 @@ class Parity(unittest.TestCase):
         )
 
 
+SUBJECTS = sorted(glob.glob(os.path.join(SKILL, "templates", "subjects*.json")))
 BUNDLE = os.path.join(SKILL, "scripts", "cme_engine", "claims_bundle.py")
+
+
+@unittest.skipUnless(CHECKOUT and SUBJECTS, "CLINICAL_CME has no subject list yet")
+class SubjectsParity(unittest.TestCase):
+    def test_the_labels_are_the_subject_lists(self):
+        labels = {x for path in SUBJECTS for x in json.loads(read(path))["subjects"]}
+        self.assertEqual(
+            check.load_subjects(),
+            labels,
+            "refresh subjects.txt: python3 check.py --cut-subjects ... --commit ...",
+        )
 
 
 @unittest.skipUnless(CHECKOUT and os.path.exists(BUNDLE), "CLINICAL_CME reads no bundle yet")
