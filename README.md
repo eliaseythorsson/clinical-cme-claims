@@ -50,6 +50,8 @@ which every learner's rounds read from and add to (ADRs 0032 and 0033 in clinica
 - `tools/bank_push.py`: the checks a session runs before it pushes, for a private bank, where
   GitHub runs none (clinical-cme#835; FORMAT.md, "Checked in the session"); `private_bank/`: what
   a private bank has in place of this repository's own files
+- `tools/copy_bank.py`: copies the whole bank into its owner's private one, again as often as
+  needed, and compares the two (clinical-cme#836; FORMAT.md, "The copy into a private bank")
 - `tests/`: the check's and the tools' tests, `python3 -m unittest discover -s tests`; the
   workflow also runs ruff 0.16.9 (`ruff format . && ruff check .`, settings in `pyproject.toml`)
 
