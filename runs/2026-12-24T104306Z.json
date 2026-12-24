@@ -1,0 +1,19 @@
+{
+ "task": "claims-weekly",
+ "started": "2026-12-24T10:42:44Z",
+ "ended": "2026-12-24T11:02:27Z",
+ "minutes": {
+  "preflight": 0,
+  "setup": 0,
+  "housekeeping": 14,
+  "audit": 4,
+  "comments": 0,
+  "finish": 0
+ },
+ "helpers": 1,
+ "helper_tokens": 344474,
+ "prs": [
+  130,
+  131
+ ]
+}
