@@ -434,3 +434,18 @@ claim that both changed stops it, with nothing pushed: do the change again on th
 
 `private_bank/` holds what a private bank has in place of this repository's own files. Its one
 workflow (`safety.yml`) runs the same command with `--check` once a week, on Python 3.8.
+
+## The copy into a private bank
+
+This bank is moving into its owner's private repository (clinical-cme#821, #836). In a clone of this
+repository at its newest `main`, with a clone of the private one beside it:
+
+    python3 tools/copy_bank.py --to DIR [--replace PATH]    copy, or bring what changed since
+    python3 tools/copy_bank.py --to DIR --compare           count both, name every difference
+
+Everything goes along line for line, ids unchanged; `README.md` and the workflow come from
+`private_bank/`. The copy refuses a target that GitHub does not call private, commits nothing, and
+leaves alone what the private repository holds besides. What was added or changed there since stays;
+an entry that both changed stops the copy. Commit the result there and push it with its own
+`tools/bank_push.py`. Until this repository is retired, the tools, the tests and this page are
+changed here and reach the private bank with the next copy.
