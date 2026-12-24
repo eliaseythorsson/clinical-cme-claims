@@ -81,7 +81,9 @@ def read_bank(root=ROOT, points=None, partial=False):
     if problems and not partial:
         raise BankUnclean(problems)
     every = [r for rs in readings.values() for r in rs]
-    return check.bank_from_files(claims, every), order, readings
+    bank = check.bank_from_files(claims, every)
+    bank["at"] = {c["id"]: n for n, c in enumerate(bank["claims"])}
+    return bank, order, readings
 
 
 def bank_claim(record):
@@ -94,15 +96,46 @@ def bank_claim(record):
     return claim
 
 
+def _place(bank, cid):
+    """Where claim `cid` stands in `bank["claims"]`, or None. `bank["at"]` (`read_bank`) holds the
+    place of every id read or submitted since: a claim is only ever changed in its place or added
+    at the end. A place that does not hold the id is one of a submission taken back."""
+    if "at" not in bank:
+        return next((n for n, c in enumerate(bank["claims"]) if c["id"] == cid), None)
+    n = bank["at"].get(cid) if isinstance(cid, str) else None
+    held = n is not None and n < len(bank["claims"]) and bank["claims"][n]["id"] == cid
+    return n if held else None
+
+
 def find(bank, cid, point=None):
     """The record of claim `cid` (of the sub-topic of `point`, when given), or None."""
-    for c in bank["claims"]:
-        if c["id"] == cid and (
-            point is None
-            or check.claim_subtopic(str(c.get("point"))) == check.claim_subtopic(point)
-        ):
-            return c
-    return None
+    n = _place(bank, cid)
+    c = None if n is None else bank["claims"][n]
+    if c is None or point is None:
+        return c
+    same = check.claim_subtopic(str(c.get("point"))) == check.claim_subtopic(point)
+    return c if same else None
+
+
+def reduce(bank, action, **rules):
+    """check.claims_reduce for an action on one claim (submit, read, review, dispute, edit,
+    comment), run on that claim alone: the bank may hold 150,000, and the reducer walks and copies
+    every claim it is given. `bank` is not changed; the same answer as on the whole bank, since
+    none of these actions looks at another claim."""
+    named = action.get("claim") if action["type"] == "submit" else action.get("reading")
+    cid = (named or action).get("claim" if action["type"] == "read" else "id")
+    n = _place(bank, cid)
+    alone = {**bank, "claims": [] if n is None else [bank["claims"][n]], "log": []}
+    done = check.claims_reduce(alone, action, **rules)
+    claims = bank["claims"]
+    if done["changed"]:
+        claims = list(claims)
+        if n is None:
+            bank.get("at", {})[cid] = len(claims)
+            claims.append(done["claims"][0])
+        else:
+            claims[n] = done["claims"][0]
+    return {**done, "claims": claims}
 
 
 def write_bank(bank, order, subtopics, new_readings=(), root=ROOT, gone=()):

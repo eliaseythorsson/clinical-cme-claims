@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
-"""tools/build_queue.py (clinical-cme#427): the claims waiting for a physician, most used first, with
+"""tools/build_queue.py (clinical-cme#427): the claims waiting for a physician, contested first, with
 every reading and nothing about a learner. Run: python3 -m unittest discover -s tests"""
 
+import contextlib
 import json
 import os
 import shutil
@@ -300,7 +301,7 @@ class Queue(unittest.TestCase):
             sorted(e["id"] for e in q["claims"]), sorted("w%d" % i for i in range(len(waits)))
         )
 
-    def test_most_read_first_and_every_reading_without_its_round(self):
+    def test_contested_then_most_read_and_every_reading_without_its_round(self):
         self.bank(
             [claim("a", kind="dose"), claim("b", kind="dose"), claim("c", standing="contested")],
             [
@@ -310,8 +311,8 @@ class Queue(unittest.TestCase):
             ],
         )
         q = signing_queue.build(self.root)
-        self.assertEqual([e["id"] for e in q["claims"]], ["b", "c", "a"])
-        b = q["claims"][0]
+        self.assertEqual([e["id"] for e in q["claims"]], ["c", "b", "a"])
+        b = q["claims"][1]
         self.assertEqual(b["used"], 2)
         self.assertEqual(
             b["readings"],
@@ -337,6 +338,115 @@ class Queue(unittest.TestCase):
         )
         q = signing_queue.build(self.root)
         self.assertEqual([e["id"] for e in q["claims"]], ["y", "z", "d", "t", "r"])
+
+    def big(self):
+        """Made-up claims over two domains, more than a queue of 40 holds: contested (30), read
+        by two rounds (30), and doses and thresholds nobody has read (240), most of them of one
+        sub-topic; CARD-01b has a signed claim."""
+        rows, readings = {}, []
+        for n in range(300):
+            sub = ("RHEUM-01b", "CARD-01a", "CARD-01b")[0 if n % 10 else 1 + n // 10 % 2]
+            kind = "dose" if n % 3 else "threshold"
+            c = claim("c%03d" % n, point=sub, kind=kind)
+            if n < 60:
+                c["standing"] = "contested" if n % 2 else "corroborated"
+                for rnd in (ROUND_A, ROUND_B):
+                    says = "Another sprocket." if n % 2 else None
+                    verdict = "disagree" if n % 2 else "agree"
+                    readings.append(dict(reading(c["id"], rnd, verdict, says), point=sub))
+            rows.setdefault(sub, []).append(c)
+        rows["CARD-01b"].append(
+            claim("s", point="CARD-01b", standing="signed", signed="2026-12-01")
+        )
+        by = {}
+        for r in readings:
+            by.setdefault(r["point"], []).append(r)
+        for folder, files in (("claims", rows), ("readings", by)):
+            for sub, lines in files.items():
+                path = os.path.join(self.root, folder, sub.split("-")[0], sub + ".jsonl")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as fh:
+                    fh.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_a_long_queue_is_cut_and_says_how_many_wait(self):
+        self.big()
+        q = signing_queue.build(self.root, limit=40)
+        self.assertEqual((q["count"], q["shown"], len(q["claims"])), (300, 40, 40))
+        self.assertEqual(q["waiting"]["contested"], 30)
+        self.assertEqual(sum(q["waiting"].values()), 300)
+        # half contested, a quarter the most used, the rest from every domain and kind in turn
+        got = q["claims"]
+        self.assertEqual({e["standing"] for e in got[:20]}, {"contested"})
+        self.assertEqual({e["used"] for e in got[20:30]}, {2})
+        rest = got[30:]
+        self.assertEqual({e["standing"] for e in got[20:]}, {"corroborated", "checked"})
+        domains = [e["domain"] for e in rest]
+        self.assertEqual((domains.count("CARD"), domains.count("RHEUM")), (5, 5))
+        self.assertEqual({e["kind"] for e in rest}, {"dose", "threshold"})
+        # of two sub-topics the one with nothing signed goes first
+        self.assertEqual(next(e for e in rest if e["domain"] == "CARD")["point"], "CARD-01a")
+        again = signing_queue.build(self.root, limit=40, now=q["generated"])
+        self.assertEqual(again, q)
+
+    def test_places_no_part_fills_go_to_the_others(self):
+        self.bank([claim("k%d" % n, standing="contested") for n in range(9)] + [claim("a", tier=3)])
+        q = signing_queue.build(self.root, limit=8)
+        self.assertEqual([e["id"] for e in q["claims"]], ["k%d" % n for n in range(7)] + ["a"])
+        self.assertEqual(signing_queue.build(self.root, limit=10)["shown"], 10)
+
+    def test_a_claim_with_a_suggestion_open_stays_in_the_queue(self):
+        self.big()
+        last = {e["id"] for e in signing_queue.build(self.root, limit=300)["claims"]}
+        out = {e["id"] for e in signing_queue.build(self.root, limit=40)["claims"]}
+        kept = sorted(last - out)[-1]
+        got = signing_queue.build(self.root, limit=40, keep=[kept, "gone"])["claims"]
+        self.assertEqual((len(got), got[20]["id"]), (40, kept))
+
+    def test_a_contested_claim_named_or_demoted_keeps_its_place_at_the_top(self):
+        rows = [claim("c%02d" % n, standing="contested") for n in range(60)]
+        rows[50].update(signed="2026-12-01")  # demoted from signed
+        rows[55].update(signed="2026-12-02")
+        rows += [claim("d%02d" % n, kind="dose") for n in range(60)]
+        # those a reader read are the most used, and would come before all of them
+        self.bank(rows, [reading("c%02d" % n, ROUND_A, "disagree", "Not so.") for n in range(40)])
+        got = signing_queue.build(self.root, limit=20, keep=["c58", "c59", "d59"])["claims"]
+        ids = [e["id"] for e in got]
+        self.assertEqual(ids[:5], ["c58", "c59", "c50", "c55", "c00"])
+        self.assertEqual([e["standing"] for e in got].count("contested"), 10)
+        self.assertEqual(ids[10], "d59")
+        # more of them named than the half: none of them leaves the page unanswered
+        named = ["c%02d" % n for n in range(40, 55)]
+        got = signing_queue.build(self.root, limit=20, keep=named)["claims"]
+        self.assertLessEqual(set(named), {e["id"] for e in got})
+
+    def test_the_claims_a_round_wrote_itself_are_there_to_sign_the_newest_first(self):
+        """A card of a round waits for the signature of its claim, and the round sends its learner
+        to this page for it. No reading counts such a claim: it was never read again."""
+        rows = [claim("lib-%03d" % n, kind="dose") for n in range(200)]
+        for n in range(30):
+            day = "2026-12-%02d" % (n + 1)
+            rows.append(claim("rnd-%016d" % (29 - n), kind="dose", checked=day))
+        self.bank(rows, [reading("lib-%03d" % n, ROUND_A, "agree") for n in range(100)])
+        ids = [e["id"] for e in signing_queue.build(self.root, limit=40)["claims"]]
+        self.assertEqual(ids[:10], ["rnd-%016d" % n for n in range(10)])
+        self.assertTrue(all(i.startswith("lib-0") for i in ids[10:20]))
+        self.assertEqual(len(set(ids)), 40)
+
+    def test_of_the_rest_those_a_later_round_corroborated_come_first(self):
+        rows = [claim("d%02d" % n, kind="dose") for n in range(40)]
+        rows[30]["standing"] = rows[35]["standing"] = "corroborated"
+        self.bank(rows)
+        got = signing_queue.build(self.root, usage={}, limit=8)["claims"]
+        self.assertEqual([e["id"] for e in got][:3], ["d30", "d35", "d00"])
+
+    def test_the_file_stays_small_however_long_its_claims(self):
+        long = dict(statement="Sprockets " * 49, kind="dose")
+        self.bank([claim("c%04d" % n, **long) for n in range(1200)])
+        out = os.path.join(self.root, "queue.json")
+        with open(os.devnull, "w") as null, contextlib.redirect_stdout(null):
+            self.assertEqual(signing_queue.main(["--root", self.root, "--out", out]), 0)
+        self.assertLess(os.path.getsize(out), 1000 * signing_queue.QUEUE_MAX * 1.5)
+        self.assertEqual(signing_queue.QUEUE_MAX, 400)
 
     def test_the_bank_is_read_as_the_merge_reads_it(self):
         # clinical-cme#691: one reader (tools/bank.py), with the blueprint's points
