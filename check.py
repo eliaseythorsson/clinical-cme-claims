@@ -15,23 +15,24 @@ Python 3.8+.
                                           write decision_points.txt from a blueprint.json
 
 It refuses a claim without a source or a url; a url (or a full-text url) that is not https or
-names a private, loopback or link-local address; a statement over 500 characters; markup or a
-link in any of a claim's text; text that addresses a model; an unknown decision point: a
-sub-topic the blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not
-have (against decision_points.txt, cut from the default blueprint, so that the check runs
-offline); an anchor over 12 words; in a submission, a standing above checked or a signature; in a
-bank file, a claim of another sub-topic than the file's, an id twice (in one file, or in two of
-the files checked: the tools find a claim by its id alone, clinical-cme#689), a file elsewhere
-than claims/<DOMAIN>/<sub-topic>.jsonl. A reading (readings/<DOMAIN>/<sub-topic>.jsonl, or a
-submission's) must read a claim of the bank's file of its sub-topic, name its round as an
-anonymous hash, not be by the round that wrote the claim, come once a round, and say what it read
-when it disagrees. A submission over 1 MB, or one that takes its submitter past 300 claims and
-readings in a day, is refused whole. An entry of the record of points a passage pass left empty
-(empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have exactly its four fields, a
-numbered decision point of the file's sub-topic once, a date not after today (UTC), tries 1 or
-more, and sources: each tag as plain text with its file's hash (16 hex) or null. The whole
-bank's check (no PATH) also reads successors.json as `tools/audit.py lapse` does. FORMAT.md says
-the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage error.
+names a private, loopback or link-local address; a statement over 500 characters; markup or a link
+in any of a claim's text; text that addresses a model; an unknown decision point: a sub-topic the
+blueprint does not have, or a numbered point (RHEUM-01b#4) the sub-topic does not have (against
+decision_points.txt, cut from the default blueprint, so that the check runs offline); an anchor
+over 12 words; a type and a tier that do not fit; in a submission, a standing above checked, a
+signature or an endorsement; in a bank file, a claim of another sub-topic than the file's, an id
+twice (in one file, or in two of the files checked: the tools find a claim by its id alone,
+clinical-cme#689), a file elsewhere than claims/<DOMAIN>/<sub-topic>.jsonl. A reading
+(readings/<DOMAIN>/<sub-topic>.jsonl, or a submission's) must read a claim of the bank's file of
+its sub-topic, name its round as an anonymous hash, not be by the round that wrote the claim, come
+once a round, and say what it read when it disagrees. A submission over 1 MB, or one that takes
+its submitter past 300 claims and readings in a day, is refused whole. An entry of the record of
+points a passage pass left empty (empty/<DOMAIN>/<sub-topic>.jsonl, clinical-cme#549) must have
+exactly its four fields, a numbered decision point of the file's sub-topic once, a date not after
+today (UTC), tries 1 or more, and sources: each tag as plain text with its file's hash (16 hex) or
+null. The whole bank's check (no PATH) also reads successors.json as `tools/audit.py lapse` does.
+FORMAT.md says the same in words. Exit 0 when nothing is wrong, 1 when anything is, 2 on a usage
+error.
 
 The rules between the two COPY lines below are a copy, word for word, of the sections "a claim's
 fields" up to "what a round may do" (the format, the entry check, the bank's files, readings, a
@@ -74,8 +75,14 @@ BLUEPRINT_PATH = "plugins/clinical-cme/skills/clinical-cme/templates/blueprint.j
 # signing page replaced ({at: when it was replaced, and the fields of CLAIM_EDITABLE it had}, oldest
 # first; issue #426, owner's decision of 2026-12-14: an edit keeps the claim's id); `comments` the
 # physicians' notes on it ({at, note}, oldest first), shown on the signing page and never in a
-# round. History and comments are the bank's: never in a submission. No other field is allowed,
-# so nothing about a learner reaches a bank file.
+# round. History and comments are the bank's: never in a submission. Three fields say what the
+# claim comes from (#794): `type`, the kind of document (CLAIM_TYPES), which must fit the tier;
+# `rests_on`, the studies or guidelines the statement itself cites, each as `doi:10...`,
+# `pmid:<number>` or a guideline's tag, an empty list when the source cites none (left out: not
+# known); `endorsed`, true when a physician chose the document for the library: the bank's own, as
+# `signed` is, never in a submission. A claim without them reads as before: it never counts as
+# endorsed, nor as independent of another. No other field is allowed, so nothing about a learner
+# reaches a bank file.
 
 CLAIM_FIELDS = (
     "id",
@@ -91,7 +98,17 @@ CLAIM_FIELDS = (
     "origin",
     "checked",
 )
-CLAIM_OPTIONAL = ("fact", "fulltext_url", "round", "signed", "history", "comments")
+CLAIM_OPTIONAL = (
+    "fact",
+    "fulltext_url",
+    "round",
+    "type",
+    "rests_on",
+    "endorsed",
+    "signed",
+    "history",
+    "comments",
+)
 CLAIM_EDITABLE = ("statement", "source", "locator", "url", "fulltext_url")  # a physician may edit
 CLAIM_COMMENT_FIELDS = ("at", "note")
 CLAIM_SOURCE_FIELDS = ("title", "body", "year")  # year: an integer, or null when the page has none
@@ -109,6 +126,16 @@ CLAIM_TIERS = {
     2: "trial or systematic review",
     3: "review, open textbook, society page",
 }
+CLAIM_TYPES = {  # the kind of document a claim comes from, and the one tier it may have
+    "guideline": 1,
+    "product text": 1,
+    "trial": 2,
+    "systematic review": 2,
+    "review": 3,
+    "teaching": 3,
+}
+CLAIM_EXPERT_TIER = 3  # what rests on it is shown as expert opinion, signed or not
+CLAIM_RESTS_ON_MAX = 30  # studies and guidelines one statement cites
 CLAIM_STANDINGS = ("checked", "corroborated", "signed", "contested", "withdrawn", "lapsed")
 CLAIM_SUBMISSION_STANDINGS = ("checked",)  # a submission enters as checked at most
 CLAIM_ORIGINS = ("round", "library")
@@ -514,6 +541,12 @@ CLAIM_AT_RE = re.compile(  # a date, or an ISO time (the shape; claim_at_key che
 # what no text holds: a line end, another control character, a lone surrogate
 CLAIM_UNWRITABLE = r"\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff"
 CLAIM_URL_RE = re.compile(r"^https://[^\s<>\"" + CLAIM_UNWRITABLE + r"]+\Z")
+CLAIM_CITED_RE = re.compile(  # an entry of `rests_on` that is no tag
+    r"^(?:doi:10\.[0-9]{4,9}/[^\s<>\"" + CLAIM_UNWRITABLE + r"]+|pmid:[1-9][0-9]{0,8})\Z"
+)
+CLAIM_UNMARKED_RE = re.compile(  # a DOI, a PubMed id or an address not written in that form
+    r"^\s*(?:doi\b|pmid\b|pmc|10\.[0-9]{4}|[0-9]+\s*\Z)|://", re.I
+)
 CLAIM_ROUND_RE = re.compile(r"^[0-9a-f]{16,64}\Z")  # an anonymous hash, never a name
 CLAIM_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 CLAIM_PRIVATE_HOSTS = ("localhost", "local", "internal", "intranet", "lan", "home", "arpa", "test")
@@ -731,6 +764,22 @@ def claim_problems(claim, points=None, submission=False):
     tier = claim.get("tier")
     if "tier" in claim and not (type(tier) is int and tier in CLAIM_TIERS):  # not 1.0, True, []
         out.append("tier: 1, 2 or 3")
+    if "type" in claim:
+        named = claim["type"]
+        if not isinstance(named, str) or named not in CLAIM_TYPES:
+            out.append("type: one of %s" % ", ".join(CLAIM_TYPES))
+        elif type(tier) is int and tier in CLAIM_TIERS and tier != CLAIM_TYPES[named]:
+            out.append(
+                "type %s is tier %d, not tier %d: a claim has the tier of its document"
+                % (named, CLAIM_TYPES[named], tier)
+            )
+    if "rests_on" in claim:
+        out.extend(_claim_rests_on_problems(claim["rests_on"]))
+    if "endorsed" in claim:
+        if submission:
+            out.append("endorsed: the bank's own; never in a submission")
+        elif claim["endorsed"] is not True:
+            out.append("endorsed: true, or left out")
 
     if "source" in claim:
         source = claim["source"]
@@ -814,6 +863,33 @@ def claim_problems(claim, points=None, submission=False):
             out.append("signed: only on a signed claim, or one demoted from signed to contested")
     out.extend(_claim_history_problems(claim, submission))
     return out
+
+
+def _claim_rests_on_problems(cited):
+    """What is wrong with a claim's `rests_on`."""
+    if not isinstance(cited, list) or len(cited) > CLAIM_RESTS_ON_MAX:
+        return ["rests_on: a list of at most %d, empty when none" % CLAIM_RESTS_ON_MAX]
+    out = []
+    for entry in cited:
+        if isinstance(entry, str) and CLAIM_CITED_RE.match(entry):
+            continue
+        if (
+            not _claim_string(entry)
+            or len(entry) > CLAIM_FACT_MAX
+            or CLAIM_UNMARKED_RE.search(entry)
+        ):
+            out.append("rests_on: each as doi:10..., pmid:<number> or a guideline's tag")
+        else:
+            out.extend(_claim_text_problems("rests_on", entry))
+    if not out and len({x.casefold() for x in cited}) < len(cited):
+        out.append("rests_on: the same one twice")
+    return out
+
+
+def claim_expert(claim):
+    """Whether what rests on `claim` is shown as expert opinion: a review, a teaching article or
+    another tier 3 source, whatever its standing (a signature does not change what it rests on)."""
+    return isinstance(claim, dict) and claim.get("tier") == CLAIM_EXPERT_TIER
 
 
 def _claim_history_problems(claim, submission):
@@ -1102,7 +1178,7 @@ CLAIM_FINDING_FIELDS = (
     "locator",
     "date",
 )
-CLAIM_FINDING_OPTIONAL = ("round", "fulltext_url")
+CLAIM_FINDING_OPTIONAL = ("round", "fulltext_url", "type", "rests_on")
 CLAIM_DISPUTED_FIELDS = ("claim", "point", "round", "date", "outcome")
 CLAIM_DISPUTED_OUTCOMES = ("learner_right", "both_defensible")
 
